@@ -233,6 +233,26 @@ describe('admin backup restore validation', () => {
     }
   });
 
+  it('accepts the exact archive shape reported in #131 (pre-018, carrying query_embedding_cache)', async () => {
+    // The reporter's database had migration 015 but not 018, so its backup --
+    // taken by the shipped code, which excluded only schema_migrations -- held
+    // the 20 required tables plus query_embedding_cache: 21 TABLE DATA entries.
+    // That is the archive that failed to restore. It must now validate, with
+    // the cache tolerated and dropped and no optional-table data applied.
+    const reportedToc = `${tocFor(adminBackupTableClassification.required)}\n${tocEntry('query_embedding_cache', 90)}`;
+    const { restore } = await prepare(reportedToc);
+    const restoreList = await readFile(restore.restoreListPath, 'utf8');
+    await restore.cleanup();
+
+    expect(restore.validation.entries).toBe(
+      adminBackupTableClassification.required.length
+    );
+    expect(restoreList).not.toContain('query_embedding_cache');
+    for (const table of adminBackupTableClassification.optional) {
+      expect(restoreList).not.toContain(` TABLE DATA public ${table} `);
+    }
+  });
+
   it('rejects an archive missing a required table and names it', async () => {
     const harness = restoreHarness(
       tocFor(RESTORED_TABLES.filter((table) => table !== 'api_keys'))

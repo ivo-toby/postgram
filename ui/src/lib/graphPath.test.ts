@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPathSteps, pathPairs } from './graphPath.ts';
+import { buildPathSteps, pathHighlightOf } from './graphPath.ts';
 import type { Edge, GraphPath } from './types.ts';
 
 function edge(source_id: string, target_id: string, relation: string): Edge {
@@ -24,9 +24,9 @@ describe('buildPathSteps', () => {
   });
 });
 
-describe('pathPairs', () => {
+describe('pathHighlightOf', () => {
   it('covers each hop regardless of direction', () => {
-    expect(pathPairs(path)).toEqual(new Set(['a|b', 'b|c']));
-    expect(pathPairs({ ...path, node_ids: ['c', 'b', 'a'] })).toEqual(new Set(['a|b', 'b|c']));
+    expect(pathHighlightOf(path).pairs).toEqual(new Set(['a|b', 'b|c']));
+    expect(pathHighlightOf({ ...path, node_ids: ['c', 'b', 'a'] }).pairs).toEqual(new Set(['a|b', 'b|c']));
   });
 });

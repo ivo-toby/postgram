@@ -20,7 +20,7 @@ function setup(keepDeleted = false) {
   const pulse = vi.fn();
   const { result } = renderHook(() => {
     const graphHook = useGraph();
-    useLiveGraph({ activity: { subscribe } as never, api: api as unknown as ApiClient, graphHook, pulse, keepDeleted });
+    useLiveGraph({ activity: { subscribe } as never, api: api as unknown as ApiClient, target: graphHook, pulse, keepDeleted });
     return graphHook;
   });
   result.current.addEntities([node('a')]);

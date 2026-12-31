@@ -7,7 +7,7 @@ import { useLayout } from '../hooks/useLayout.ts';
 import type { LayoutType, Physics } from '../hooks/useLayout.ts';
 import type { useGraph } from '../hooks/useGraph.ts';
 import type { ApiClient } from '../lib/api.ts';
-import type { PathHighlight } from '../lib/graphStyle.ts';
+import type { PathHighlight } from '../lib/graphPath.ts';
 import GraphControls from './GraphControls.tsx';
 
 /** A request to fly to a node; a new object repeats the flight. */
@@ -79,7 +79,7 @@ export default function GraphCanvas({
   });
 
   const { pulse } = useGraphStyling(sigmaControls.sigmaRef, graphHook.graph, { focusId: selectedId, path });
-  useLiveGraph({ activity, api, graphHook, pulse, keepDeleted: showArchived });
+  useLiveGraph({ activity, api, target: graphHook, pulse, keepDeleted: showArchived });
 
   const flightRef = useRef<{ id: string; at: number } | null>(null);
   const fitWhenSettledRef = useRef(false);

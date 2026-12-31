@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type Sigma from 'sigma';
 import type Graph from 'graphology';
-import { PULSE_MS, pulseStrength, styleEdge, styleNode, type GraphStyleState, type PathHighlight } from '../lib/graphStyle.ts';
+import { PULSE_MS, pulseStrength, styleEdge, styleNode, type GraphStyleState } from '../lib/graphStyle.ts';
+import type { PathHighlight } from '../lib/graphPath.ts';
 
 const REDUCED_MOTION_STRENGTH = 0.6;
 

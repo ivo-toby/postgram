@@ -101,10 +101,12 @@ function createGraphStore() {
       return relations;
     },
 
-    updateLabel(entity: Entity) {
-      if (graph.hasNode(entity.id)) {
-        graph.setNodeAttribute(entity.id, 'label', entityTitle(entity, 60) || entity.type);
-      }
+    hasNode: (id: string) => graph.hasNode(id),
+
+    /** Adds the entity, or refreshes the label when it is already there. */
+    putEntity(entity: Entity, nearId?: string) {
+      addNodes([entity], nearId);
+      graph.setNodeAttribute(entity.id, 'label', entityTitle(entity, 60) || entity.type);
     },
 
     removeNode(id: string) {

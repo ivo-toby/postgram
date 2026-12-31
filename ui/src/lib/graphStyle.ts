@@ -1,5 +1,5 @@
 import type Graph from 'graphology';
-import { pairKey } from './graphPath.ts';
+import { pairKey, type PathHighlight } from './graphPath.ts';
 
 export const GRAPH_BACKGROUND = '#030712';
 export const PATH_COLOR = '#22D3EE';
@@ -8,8 +8,6 @@ export const EDGE_COLOR = '#374151';
 export const PULSE_COLOR = '#FFFFFF';
 export const PULSE_MS = 3_000;
 const DIM_STRENGTH = 0.15;
-
-export type PathHighlight = { nodes: Set<string>; pairs: Set<string> };
 
 export type GraphStyleState = {
   focusId: string | null;

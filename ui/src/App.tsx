@@ -33,7 +33,8 @@ import { usePathTrace } from './hooks/usePathTrace.ts';
 import { DEFAULT_PHYSICS, type Physics } from './hooks/useLayout.ts';
 import { loadHubEdges } from './lib/graphData.ts';
 import { ENTITY_TYPES } from './lib/graphCommands.ts';
-import { pathPairs } from './lib/graphPath.ts';
+import { storeProjectorMode } from './lib/projectorMode.ts';
+import { pathHighlightOf } from './lib/graphPath.ts';
 import type { Entity, GraphHub } from './lib/types.ts';
 
 const STORAGE_KEY = 'pgm_api_key';
@@ -342,9 +343,7 @@ function AuthenticatedApp({
   [graphHook]);
 
   const pathHighlight = useMemo(
-    () => trace.status === 'found'
-      ? { nodes: new Set(trace.path.node_ids), pairs: pathPairs(trace.path) }
-      : null,
+    () => trace.status === 'found' ? pathHighlightOf(trace.path) : null,
     [trace]
   );
 
@@ -387,7 +386,7 @@ function AuthenticatedApp({
               </div>
             }
           >
-            <ProjectorPage api={api} onOpenInGraph={handleOpenInGraph} />
+            <ProjectorPage api={api} activity={activity} onOpenInGraph={handleOpenInGraph} />
           </Suspense>
         </div>
       </div>
@@ -541,7 +540,7 @@ function AuthenticatedApp({
             hubs={hubs ?? []}
             onOpenEntity={openNode}
             onFilter={types => setVisibleTypes(new Set(types))}
-            onToggle3d={() => onNavigate('projector')}
+            onToggle3d={() => { storeProjectorMode('graph'); onNavigate('projector'); }}
             onTracePath={handleTraceCommand}
           />
           <ActivityDrawer feed={activity} getLabel={getNodeLabel} onOpenEntity={openNode} />

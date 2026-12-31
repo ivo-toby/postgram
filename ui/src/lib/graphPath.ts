@@ -41,7 +41,7 @@ export type PathHighlight = { nodes: Set<string>; pairs: Set<string> };
 export function pathHighlightOf(path: GraphPath): PathHighlight {
   const pairs = new Set<string>();
   for (let i = 1; i < path.node_ids.length; i += 1) {
-    pairs.add(pairKey(path.node_ids[i - 1]!, path.node_ids[i]!));
+    pairs.add(pairKey(path.node_ids[i - 1], path.node_ids[i]));
   }
   return { nodes: new Set(path.node_ids), pairs };
 }

@@ -307,7 +307,7 @@ describe('createApiClient.getWhere', () => {
 
   it('builds hub, path and activity queries', async () => {
     const mockFetch = vi.mocked(fetch);
-    mockFetch.mockImplementation(async () => jsonResponse({}));
+    mockFetch.mockImplementation(() => Promise.resolve(jsonResponse({})));
     const client = createApiClient({ apiKey: 'k', onUnauthorized: vi.fn() });
 
     await client.getGraphHubs({ limit: 15, type: 'person' });
@@ -344,7 +344,7 @@ describe('createApiClient.getWhere', () => {
 
     expect(mockFetch).toHaveBeenCalledWith(
       '/api/activity/stream',
-      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer k' }) })
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer k' }) as unknown })
     );
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(onEntry.mock.calls).toEqual([[entry]]);

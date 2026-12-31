@@ -4,11 +4,10 @@ import { loadHubEdges } from './graphData.ts';
 
 function fakeApi(hubIds: string[], failing: string[] = []) {
   return {
-    getGraphHubs: vi.fn(async () => ({ hubs: hubIds.map(id => ({ id })) })),
-    expandGraph: vi.fn(async (id: string) => {
-      if (failing.includes(id)) throw new Error('gone');
-      return { entities: [{ id }, { id: 'shared' }], edges: [{ id: `edge-${id}` }, { id: 'edge-shared' }] };
-    }),
+    getGraphHubs: vi.fn(() => Promise.resolve({ hubs: hubIds.map(id => ({ id })) })),
+    expandGraph: vi.fn((id: string) => failing.includes(id)
+      ? Promise.reject(new Error('gone'))
+      : Promise.resolve({ entities: [{ id }, { id: 'shared' }], edges: [{ id: `edge-${id}` }, { id: 'edge-shared' }] })),
   } as unknown as ApiClient;
 }
 

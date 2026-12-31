@@ -12,14 +12,14 @@ describe('layoutGraph3d', () => {
     expect(Object.keys(positions).sort()).toEqual([...ids].sort());
     expect(Object.values(positions).flat().every(Number.isFinite)).toBe(true);
     expect(Object.values(positions).some(p => Math.abs(p[2]) > 0.1)).toBe(true);
-    expect(distance(positions['hub']!, positions['a']!)).toBeLessThan(distance(positions['a']!, positions['far']!));
+    expect(distance(positions['hub'], positions['a'])).toBeLessThan(distance(positions['a'], positions['far']));
   });
 
   it('keeps known nodes near their place when one is added', () => {
     const first = layoutGraph3d({ ids, links, previous: {} }).positions;
     const next = layoutGraph3d({ ids: [...ids, 'new'], links: [...links, ['new', 'a']], previous: first }).positions;
-    expect(distance(first['hub']!, next['hub']!)).toBeLessThan(2);
-    expect(distance(next['new']!, next['a']!)).toBeLessThan(distance(next['new']!, next['far']!));
+    expect(distance(first['hub'], next['hub'])).toBeLessThan(2);
+    expect(distance(next['new'], next['a'])).toBeLessThan(distance(next['new'], next['far']));
   });
 
   it('ignores self-links and links to nodes that are not shown', () => {

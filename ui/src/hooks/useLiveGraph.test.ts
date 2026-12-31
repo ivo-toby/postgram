@@ -14,8 +14,8 @@ function setup(keepDeleted = false) {
   let emit: ActivityListener = () => {};
   const subscribe = (listener: ActivityListener) => { emit = listener; return () => {}; };
   const api = {
-    getEntity: vi.fn(async (id: string) => ({ entity: node(id, `fresh ${id}`) })),
-    listEdges: vi.fn(async () => ({ edges: [{ id: 'e', source_id: 'a', target_id: 'b', relation: 'r' }, { id: 'f', source_id: 'a', target_id: 'c', relation: 'r' }] })),
+    getEntity: vi.fn((id: string) => Promise.resolve({ entity: node(id, `fresh ${id}`) })),
+    listEdges: vi.fn(() => Promise.resolve({ edges: [{ id: 'e', source_id: 'a', target_id: 'b', relation: 'r' }, { id: 'f', source_id: 'a', target_id: 'c', relation: 'r' }] })),
   };
   const pulse = vi.fn();
   const { result } = renderHook(() => {

@@ -20,7 +20,7 @@ describe('parseGraphCommand', () => {
 
   it('falls back to search with a hint when path ends are ambiguous', () => {
     for (const input of ['path', 'path Ada', 'path planning for robots']) {
-      expect(parseGraphCommand(input)).toMatchObject({ kind: 'search', query: input, hint: expect.stringContaining('path <A> <B>') });
+      expect(parseGraphCommand(input)).toMatchObject({ kind: 'search', query: input, hint: expect.stringContaining('path <A> <B>') as unknown });
     }
   });
 
@@ -28,7 +28,7 @@ describe('parseGraphCommand', () => {
     expect(parseGraphCommand('filter:person')).toEqual({ kind: 'filter', types: ['person'] });
     expect(parseGraphCommand('filter:person,project')).toEqual({ kind: 'filter', types: ['person', 'project'] });
     expect(parseGraphCommand('filter:all')).toEqual({ kind: 'filter', types: ENTITY_TYPES });
-    expect(parseGraphCommand('filter:banana')).toMatchObject({ kind: 'search', hint: expect.stringContaining('filter:<type>') });
+    expect(parseGraphCommand('filter:banana')).toMatchObject({ kind: 'search', hint: expect.stringContaining('filter:<type>') as unknown });
   });
 
   it('treats everything else as a search', () => {

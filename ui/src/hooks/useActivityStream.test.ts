@@ -24,7 +24,7 @@ function fakeApi(backlog: ActivityEntry[]) {
     close: () => void;
     fail: (error: Error) => void;
   }> = [];
-  const listActivity = vi.fn(async () => ({ entries: backlog }));
+  const listActivity = vi.fn(() => Promise.resolve({ entries: backlog }));
   const streamActivity = vi.fn(
     (handlers: StreamHandlers) =>
       new Promise<void>((resolve, reject) => {
@@ -53,28 +53,28 @@ describe('useActivityStream', () => {
     const listener = vi.fn();
     act(() => { result.current.subscribe(listener); });
 
-    act(() => connections[0]!.handlers.onOpen?.());
-    act(() => connections[0]!.handlers.onEntry(entry('3', 3)));
-    act(() => connections[0]!.handlers.onEntry(entry('2', 2)));
+    act(() => connections[0].handlers.onOpen?.());
+    act(() => connections[0].handlers.onEntry(entry('3', 3)));
+    act(() => connections[0].handlers.onEntry(entry('2', 2)));
     await flush();
 
     expect(listActivity).toHaveBeenCalledWith({ limit: 20 });
     expect(result.current.status).toBe('live');
     expect(result.current.entries.map(e => e.id)).toEqual(['3', '2', '1']);
-    expect(listener.mock.calls.map(call => call[0].id)).toEqual(['3', '2']);
+    expect(listener.mock.calls.map(([received]) => (received as ActivityEntry).id)).toEqual(['3', '2']);
   });
 
   it('reconnects with a growing delay after the stream drops', async () => {
     const { api, connections } = fakeApi([]);
     const { result } = renderHook(() => useActivityStream(api, true));
 
-    connections[0]!.close();
+    connections[0].close();
     await flush();
     expect(result.current.status).toBe('reconnecting');
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(connections).toHaveLength(2);
 
-    connections[1]!.fail(new Error('network'));
+    connections[1].fail(new Error('network'));
     await flush();
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(connections).toHaveLength(2);
@@ -86,7 +86,7 @@ describe('useActivityStream', () => {
     const { api, connections } = fakeApi([]);
     const { result } = renderHook(() => useActivityStream(api, true));
 
-    connections[0]!.fail(new ApiError('Not found', 404));
+    connections[0].fail(new ApiError('Not found', 404));
     await flush();
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
 
@@ -98,6 +98,6 @@ describe('useActivityStream', () => {
     const { api, connections } = fakeApi([]);
     const { unmount } = renderHook(() => useActivityStream(api, true));
     unmount();
-    expect(connections[0]!.handlers.signal.aborted).toBe(true);
+    expect(connections[0].handlers.signal.aborted).toBe(true);
   });
 });

@@ -30,7 +30,7 @@ export function parseGraphCommand(input: string): GraphCommand {
 
   const filter = /^filter:\s*(.*)$/i.exec(text);
   if (filter) {
-    const names = filter[1]!.toLowerCase().split(/[\s,]+/).filter(Boolean);
+    const names = filter[1].toLowerCase().split(/[\s,]+/).filter(Boolean);
     if (names.length === 1 && names[0] === 'all') return { kind: 'filter', types: [...ENTITY_TYPES] };
     if (names.length > 0 && names.every(name => ENTITY_TYPES.includes(name))) {
       return { kind: 'filter', types: names };

@@ -1,3 +1,4 @@
+import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createKey, validateKey } from '../../src/auth/key-service.js';
@@ -187,6 +188,97 @@ describe('brain-hud-foundation', () => {
     )._unsafeUnwrap();
     expect(none.found).toBe(false);
     expect(none.distance).toBeNull();
+  }, 120_000);
+
+  it('never routes a path through hidden nodes and honours depth and relation limits', async () => {
+    if (!database) throw new Error('test database not initialized');
+    const { pool } = database;
+    const auth = makeAuthContext();
+    const store = async (content: string, tags: string[], status?: 'archived') =>
+      (
+        await storeEntity(pool, auth, {
+          type: 'memory',
+          content,
+          tags,
+          ...(status ? { status } : {})
+        })
+      )._unsafeUnwrap().id;
+    const link = async (sourceId: string, targetId: string, relation: string) =>
+      (await createEdge(pool, auth, { sourceId, targetId, relation }))._unsafeUnwrap();
+
+    const start = await store('start', ['open']);
+    const end = await store('end', ['open']);
+    const secret = await store('secret shortcut', ['secret']);
+    const old = await store('archived shortcut', ['open']);
+    const b = await store('b', ['open']);
+    const c = await store('c', ['open']);
+    await link(start, old, 'mentions');
+    await link(old, end, 'mentions');
+    await link(start, secret, 'mentions');
+    await link(secret, end, 'mentions');
+    // The long way round, with edges stored against the direction of travel.
+    await link(b, start, 'involves');
+    await link(c, b, 'involves');
+    await link(end, c, 'involves');
+    await pool.query("UPDATE entities SET status = 'archived' WHERE id = $1", [old]);
+
+    const find = async (
+      context: AuthContext,
+      options: { maxDepth?: number; relationTypes?: string[] } = {}
+    ) => (await findShortestPath(pool, context, start, end, options))._unsafeUnwrap();
+
+    expect((await find(auth)).nodeIds).toEqual([start, secret, end]);
+    const restricted = makeAuthContext({ allowedTags: ['open'] });
+    expect((await find(restricted)).nodeIds).toEqual([start, b, c, end]);
+    expect((await find(restricted, { maxDepth: 3 })).distance).toBe(3);
+    expect((await find(restricted, { maxDepth: 2 })).found).toBe(false);
+    expect((await find(auth, { relationTypes: ['involves'] })).nodeIds).toEqual([start, b, c, end]);
+  }, 120_000);
+
+  it('stays fast on dense graphs and without table statistics', async () => {
+    if (!database) throw new Error('test database not initialized');
+    const auth = makeAuthContext();
+    // Freshly imported tables have no statistics until autovacuum has run.
+    await database.pool.query(`
+      ALTER TABLE entities SET (autovacuum_enabled = false);
+      ALTER TABLE edges SET (autovacuum_enabled = false);
+      INSERT INTO entities (type, content, visibility)
+      SELECT 'memory', 'n' || n, 'shared' FROM generate_series(0, 1999) AS n;
+      -- 0..119: ten layers of twelve nodes, each layer fully linked to the next.
+      INSERT INTO edges (source_id, target_id, relation)
+      SELECT a.id, b.id, 'next'
+      FROM entities a
+      JOIN entities b
+        ON substr(b.content, 2)::int / 12 = substr(a.content, 2)::int / 12 + 1
+      WHERE substr(b.content, 2)::int < 120;
+      -- The rest hangs off one hub in a separate component.
+      INSERT INTO edges (source_id, target_id, relation)
+      SELECT a.id, hub.id, 'part_of'
+      FROM entities a, entities hub
+      WHERE hub.content = 'n1999' AND substr(a.content, 2)::int BETWEEN 120 AND 1998;
+    `);
+    const { rows } = await database.pool.query<{ id: string; content: string }>(
+      "SELECT id, content FROM entities WHERE content IN ('n0', 'n119', 'n1999')"
+    );
+    const id = (content: string) => rows.find((row) => row.content === content)!.id;
+
+    const pool = new Pool({
+      connectionString: database.connectionString,
+      statement_timeout: 3_000
+    });
+    try {
+      const hubs = (await getGraphHubs(pool, auth, { limit: 2 }))._unsafeUnwrap();
+      expect(hubs.map((hub) => hub.degree)).toEqual([1_879, 24]);
+
+      const across = await findShortestPath(pool, auth, id('n0'), id('n119'), { maxDepth: 10 });
+      expect(across._unsafeUnwrap().distance).toBe(9);
+      const unreachable = await findShortestPath(pool, auth, id('n0'), id('n1999'), {
+        maxDepth: 10
+      });
+      expect(unreachable._unsafeUnwrap().found).toBe(false);
+    } finally {
+      await pool.end();
+    }
   }, 120_000);
 
   it('persists allowed_tags on API keys and enforces tag scoping on store/recall/list', async () => {

@@ -490,8 +490,11 @@ export function getGraphHubs(
         degree: string;
       }>(
         `
-          WITH visible_entities AS (
-            SELECT id, type, content, visibility, tags, metadata
+          -- NOT MATERIALIZED keeps the primary key usable in the joins below. As
+          -- a temporary list it has no index, and without table statistics the
+          -- planner may scan that whole list for every edge.
+          WITH visible_entities AS NOT MATERIALIZED (
+            SELECT id, type, visibility
             FROM entities
             WHERE status IS DISTINCT FROM 'archived'
               AND ($1::text[] IS NULL OR type = ANY($1))
@@ -506,33 +509,42 @@ export function getGraphHubs(
             JOIN visible_entities src ON src.id = e.source_id
             JOIN visible_entities tgt ON tgt.id = e.target_id
           ),
+          -- Counting each edge once per end avoids matching every entity
+          -- against every edge.
           degrees AS (
             SELECT
-              ve.id,
-              COUNT(CASE WHEN ed.target_id = ve.id THEN 1 END) AS in_degree,
-              COUNT(CASE WHEN ed.source_id = ve.id THEN 1 END) AS out_degree
-            FROM visible_entities ve
-            LEFT JOIN visible_edges ed
-              ON ed.source_id = ve.id OR ed.target_id = ve.id
-            GROUP BY ve.id
+              id,
+              SUM(incoming) AS in_degree,
+              SUM(outgoing) AS out_degree
+            FROM (
+              SELECT target_id AS id, 1 AS incoming, 0 AS outgoing FROM visible_edges
+              UNION ALL
+              SELECT source_id, 0, 1 FROM visible_edges
+            ) AS edge_ends
+            GROUP BY id
+          ),
+          top_hubs AS (
+            SELECT d.id, d.in_degree, d.out_degree
+            FROM degrees d
+            JOIN visible_entities ve ON ve.id = d.id
+            WHERE ($6::text IS NULL OR ve.type = $6)
+              AND ($7::text IS NULL OR ve.visibility = $7)
+            ORDER BY (d.in_degree + d.out_degree) DESC, d.id ASC
+            LIMIT $8
           )
           SELECT
-            ve.id,
-            ve.type,
-            ve.content,
-            ve.visibility,
-            ve.tags,
-            ve.metadata,
-            d.in_degree::text,
-            d.out_degree::text,
-            (d.in_degree + d.out_degree)::text AS degree
-          FROM visible_entities ve
-          JOIN degrees d ON d.id = ve.id
-          WHERE ($6::text IS NULL OR ve.type = $6)
-            AND ($7::text IS NULL OR ve.visibility = $7)
-            AND (d.in_degree + d.out_degree) > 0
-          ORDER BY (d.in_degree + d.out_degree) DESC, ve.id ASC
-          LIMIT $8
+            e.id,
+            e.type,
+            e.content,
+            e.visibility,
+            e.tags,
+            e.metadata,
+            h.in_degree::text,
+            h.out_degree::text,
+            (h.in_degree + h.out_degree)::text AS degree
+          FROM top_hubs h
+          JOIN entities e ON e.id = h.id
+          ORDER BY (h.in_degree + h.out_degree) DESC, e.id ASC
         `,
         [
           auth.allowedTypes,
@@ -577,6 +589,41 @@ export type ShortestPathResult = {
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Walks outwards one hop at a time and visits each node once, so the work is
+ * bounded by the size of the graph instead of the number of possible routes.
+ * Returns the ids from `fromId` to `toId`, or null beyond `maxDepth` hops.
+ */
+async function searchBreadthFirst(
+  fromId: string,
+  toId: string,
+  maxDepth: number,
+  loadSteps: (frontier: string[]) => Promise<Array<[parentId: string, nextId: string]>>
+): Promise<string[] | null> {
+  const parents = new Map<string, string | null>([[fromId, null]]);
+  let frontier = [fromId];
+
+  for (let depth = 0; depth < maxDepth && frontier.length > 0; depth++) {
+    const reached: string[] = [];
+    for (const [parentId, nextId] of await loadSteps(frontier)) {
+      if (parents.has(nextId)) continue;
+      parents.set(nextId, parentId);
+      reached.push(nextId);
+    }
+
+    if (parents.has(toId)) {
+      const path: string[] = [];
+      for (let id: string | null = toId; id !== null; id = parents.get(id) ?? null) {
+        path.unshift(id);
+      }
+      return path;
+    }
+    frontier = reached;
+  }
+
+  return null;
+}
 
 export function findShortestPath(
   pool: Pool,
@@ -631,60 +678,50 @@ export function findShortestPath(
         };
       }
 
-      const pathResult = await pool.query<{ path: string[]; depth: number }>(
-        `
-          WITH RECURSIVE search(node_id, depth, path) AS (
-            SELECT $1::uuid, 0, ARRAY[$1::uuid]
+      const nodeIds = await searchBreadthFirst(fromId, toId, maxDepth, async (frontier) => {
+        const { rows } = await pool.query<{ parent_id: string; next_id: string }>(
+          `
+            WITH steps AS (
+              SELECT source_id AS parent_id, target_id AS next_id
+              FROM edges
+              WHERE source_id = ANY($1) AND ($2::text[] IS NULL OR relation = ANY($2))
+              UNION
+              SELECT target_id, source_id
+              FROM edges
+              WHERE target_id = ANY($1) AND ($2::text[] IS NULL OR relation = ANY($2))
+            )
+            SELECT steps.parent_id, steps.next_id
+            FROM steps
+            JOIN entities parent ON parent.id = steps.parent_id
+            JOIN entities next ON next.id = steps.next_id
+            WHERE parent.status IS DISTINCT FROM 'archived'
+              AND next.status IS DISTINCT FROM 'archived'
+              AND ($3::text[] IS NULL OR parent.type = ANY($3))
+              AND ($3::text[] IS NULL OR next.type = ANY($3))
+              AND parent.visibility = ANY($4)
+              AND next.visibility = ANY($4)
+              AND ${ownerSqlCondition('parent.owner', '$5')}
+              AND ${ownerSqlCondition('next.owner', '$5')}
+              AND ${scopedMemoryVisibilitySql('parent.metadata', '$6')}
+              AND ${scopedMemoryVisibilitySql('next.metadata', '$6')}
+              AND ($7::text[] IS NULL OR parent.tags && $7)
+              AND ($7::text[] IS NULL OR next.tags && $7)
+            ORDER BY steps.next_id, steps.parent_id
+          `,
+          [
+            frontier,
+            relationFilter,
+            auth.allowedTypes,
+            auth.allowedVisibility,
+            options.owner ?? null,
+            auth.clientId,
+            allowedTags
+          ]
+        );
+        return rows.map((row) => [row.parent_id, row.next_id]);
+      });
 
-            UNION ALL
-
-            SELECT
-              CASE WHEN e.source_id = s.node_id THEN tgt.id ELSE src.id END AS next_id,
-              s.depth + 1,
-              s.path || CASE WHEN e.source_id = s.node_id THEN tgt.id ELSE src.id END
-            FROM search s
-            JOIN edges e ON (e.source_id = s.node_id OR e.target_id = s.node_id)
-            JOIN entities src ON src.id = e.source_id
-            JOIN entities tgt ON tgt.id = e.target_id
-            WHERE s.depth < $3
-              AND NOT (
-                (CASE WHEN e.source_id = s.node_id THEN tgt.id ELSE src.id END) = ANY(s.path)
-              )
-              AND ($4::text[] IS NULL OR e.relation = ANY($4))
-              AND src.status IS DISTINCT FROM 'archived'
-              AND tgt.status IS DISTINCT FROM 'archived'
-              AND ($5::text[] IS NULL OR src.type = ANY($5))
-              AND ($5::text[] IS NULL OR tgt.type = ANY($5))
-              AND src.visibility = ANY($6)
-              AND tgt.visibility = ANY($6)
-              AND ${ownerSqlCondition('src.owner', '$7')}
-              AND ${ownerSqlCondition('tgt.owner', '$7')}
-              AND ${scopedMemoryVisibilitySql('src.metadata', '$8')}
-              AND ${scopedMemoryVisibilitySql('tgt.metadata', '$8')}
-              AND ($9::text[] IS NULL OR src.tags && $9)
-              AND ($9::text[] IS NULL OR tgt.tags && $9)
-          )
-          SELECT path, depth
-          FROM search
-          WHERE node_id = $2::uuid
-          ORDER BY depth ASC
-          LIMIT 1
-        `,
-        [
-          fromId,
-          toId,
-          maxDepth,
-          relationFilter,
-          auth.allowedTypes,
-          auth.allowedVisibility,
-          options.owner ?? null,
-          auth.clientId,
-          allowedTags
-        ]
-      );
-
-      const best = pathResult.rows[0];
-      if (!best) {
+      if (!nodeIds) {
         return {
           found: false,
           distance: null,
@@ -693,8 +730,6 @@ export function findShortestPath(
           edges: []
         };
       }
-
-      const nodeIds = best.path;
 
       const entityRows = await pool.query<{
         id: string;
@@ -735,7 +770,7 @@ export function findShortestPath(
 
       return {
         found: true,
-        distance: best.depth,
+        distance: nodeIds.length - 1,
         nodeIds,
         entities: orderedEntities,
         edges: pathEdges

@@ -90,3 +90,33 @@ export type TaskMetadata = {
   completed_at?: string;
   [key: string]: unknown;
 };
+
+export type GraphHub = {
+  id: string;
+  type: string;
+  content: string | null;
+  visibility: string;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  degree: number;
+  in_degree: number;
+  out_degree: number;
+};
+
+export type GraphPath = {
+  found: boolean;
+  distance: number | null;
+  node_ids: string[];
+  entities: GraphNeighbour[];
+  edges: Edge[];
+};
+
+export type ActivityEntry = {
+  id: string;
+  operation: string;
+  entity_id: string | null;
+  entity_type: string | null;
+  client_name: string | null;
+  details: Record<string, unknown>;
+  timestamp: string;
+};

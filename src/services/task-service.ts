@@ -1,7 +1,10 @@
 import { errAsync, ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
-import { requireScope } from '../auth/key-service.js';
+import {
+  normalizeAllowedTags,
+  requireScope
+} from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { PaginatedResult, ServiceResult } from '../types/common.js';
 import type {
@@ -207,6 +210,7 @@ export function listTasks(
             AND ($2::boolean = true OR status IS DISTINCT FROM 'archived')
             AND ($3::text IS NULL OR metadata->>'context' = $3)
             AND visibility = ANY($4)
+            AND ($8::text[] IS NULL OR tags && $8)
             AND (
               $7::text = 'all'
               OR (metadata->>'kind' IS NOT DISTINCT FROM 'feature') = ($7::text = 'feature')
@@ -222,7 +226,8 @@ export function listTasks(
           auth.allowedVisibility,
           limit,
           offset,
-          input.kind ?? 'all'
+          input.kind ?? 'all',
+          normalizeAllowedTags(auth.allowedTags)
         ]
       );
 

@@ -131,7 +131,8 @@ const createAdminApiKeySchema = z
     clientId: z.string().trim().min(1).max(120).optional(),
     scopes: z.array(scopeSchema).min(1).optional(),
     allowedTypes: z.array(entityTypeSchema).min(1).nullable().optional(),
-    allowedVisibility: z.array(visibilitySchema).min(1).optional()
+    allowedVisibility: z.array(visibilitySchema).min(1).optional(),
+    allowedTags: z.array(z.string().trim().min(1)).min(1).nullable().optional()
   })
   .strict();
 

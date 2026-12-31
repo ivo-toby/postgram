@@ -11,6 +11,7 @@ export type ApiKeyRecord = {
   scopes: Scope[];
   allowedTypes: EntityType[] | null;
   allowedVisibility: Visibility[];
+  allowedTags?: string[] | null | undefined;
   isActive: boolean;
   createdAt: string;
   lastUsedAt: string | null;
@@ -23,4 +24,5 @@ export type AuthContext = {
   scopes: Scope[];
   allowedTypes: EntityType[] | null;
   allowedVisibility: Visibility[];
+  allowedTags?: string[] | null | undefined;
 };

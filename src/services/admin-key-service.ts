@@ -11,6 +11,7 @@ type ApiKeyMetadataRow = {
   scopes: Scope[];
   allowed_types: EntityType[] | null;
   allowed_visibility: Visibility[];
+  allowed_tags: string[] | null;
   is_active: boolean;
   created_at: Date;
   last_used_at: Date | null;
@@ -23,6 +24,7 @@ export type AdminApiKeyMetadata = {
   scopes: Scope[];
   allowedTypes: EntityType[] | null;
   allowedVisibility: Visibility[];
+  allowedTags: string[] | null;
   isActive: boolean;
   createdAt: string;
   lastUsedAt: string | null;
@@ -34,6 +36,7 @@ export type AdminCreateApiKeyInput = {
   scopes?: Scope[] | undefined;
   allowedTypes?: EntityType[] | null | undefined;
   allowedVisibility?: Visibility[] | undefined;
+  allowedTags?: string[] | null | undefined;
   actorAdminUserId: string;
 };
 
@@ -51,6 +54,7 @@ function toAdminApiKeyMetadata(row: ApiKeyMetadataRow): AdminApiKeyMetadata {
     scopes: row.scopes,
     allowedTypes: row.allowed_types,
     allowedVisibility: row.allowed_visibility,
+    allowedTags: row.allowed_tags ?? null,
     isActive: row.is_active,
     createdAt: row.created_at.toISOString(),
     lastUsedAt: row.last_used_at?.toISOString() ?? null
@@ -114,6 +118,7 @@ export async function listAdminApiKeys(
         scopes,
         allowed_types,
         allowed_visibility,
+        allowed_tags,
         is_active,
         created_at,
         last_used_at
@@ -162,7 +167,8 @@ export async function createAdminApiKey(
       clientId: input.clientId,
       scopes: input.scopes,
       allowedTypes: input.allowedTypes,
-      allowedVisibility: input.allowedVisibility
+      allowedVisibility: input.allowedVisibility,
+      allowedTags: input.allowedTags
     });
 
     if (created.isErr()) {
@@ -178,7 +184,8 @@ export async function createAdminApiKey(
         clientId: created.value.record.clientId,
         scopes: created.value.record.scopes,
         allowedTypes: created.value.record.allowedTypes,
-        allowedVisibility: created.value.record.allowedVisibility
+        allowedVisibility: created.value.record.allowedVisibility,
+        allowedTags: created.value.record.allowedTags ?? null
       }
     });
     await client.query('COMMIT');
@@ -192,6 +199,7 @@ export async function createAdminApiKey(
         scopes: created.value.record.scopes,
         allowedTypes: created.value.record.allowedTypes,
         allowedVisibility: created.value.record.allowedVisibility,
+        allowedTags: created.value.record.allowedTags ?? null,
         isActive: created.value.record.isActive,
         createdAt: created.value.record.createdAt,
         lastUsedAt: created.value.record.lastUsedAt

@@ -2,7 +2,7 @@ import { ResultAsync } from 'neverthrow';
 import type { Pool, PoolClient } from 'pg';
 import type { Logger } from 'pino';
 
-import { requireScope } from '../auth/key-service.js';
+import { normalizeAllowedTags, requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
 import type {
@@ -241,6 +241,7 @@ function hybridEntityFilterConditions(alias: HybridEntityAlias): string {
       )
     )
     AND ${scopedMemoryVisibilitySql(`${alias}.metadata`, '$12')}
+    AND ($18::text[] IS NULL OR ${alias}.tags && $18)
   `;
 }
 
@@ -922,7 +923,8 @@ function hybridSearchValues(
     ctx.now,
     ctx.threshold,
     ctx.limit,
-    KEYWORD_CANDIDATE_CAP
+    KEYWORD_CANDIDATE_CAP,
+    normalizeAllowedTags(auth.allowedTags)
   ];
 }
 
@@ -953,6 +955,7 @@ function isBroadSearch(auth: AuthContext, input: SearchInput): boolean {
   const allVisibilities: Visibility[] = ['personal', 'work', 'shared'];
   return (
     auth.allowedTypes === null &&
+    normalizeAllowedTags(auth.allowedTags) === null &&
     allVisibilities.every((visibility) =>
       auth.allowedVisibility.includes(visibility)
     ) &&
@@ -990,6 +993,7 @@ async function countFilteredChunks(
            )
          )
          AND ${scopedMemoryVisibilitySql('e.metadata', '$9')}
+         AND ($11::text[] IS NULL OR e.tags && $11)
        LIMIT $10
      ) matching_chunks`,
     [
@@ -1002,7 +1006,8 @@ async function countFilteredChunks(
       input.owner ?? null,
       input.memoryRole ?? null,
       auth.clientId,
-      EXACT_SEARCH_MAX_CHUNKS + 1
+      EXACT_SEARCH_MAX_CHUNKS + 1,
+      normalizeAllowedTags(auth.allowedTags)
     ]
   );
   return Number(rows.rows[0]?.chunk_count ?? '0');
@@ -1167,13 +1172,16 @@ async function fetchSearchEdgeSummaries(
         AND ${ownerSqlCondition('tgt.owner', '$4')}
         AND ${scopedMemoryVisibilitySql('src.metadata', '$5')}
         AND ${scopedMemoryVisibilitySql('tgt.metadata', '$5')}
+        AND ($6::text[] IS NULL OR src.tags && $6)
+        AND ($6::text[] IS NULL OR tgt.tags && $6)
     `,
     [
       resultEntityIds,
       auth.allowedTypes,
       auth.allowedVisibility,
       input.owner ?? null,
-      auth.clientId
+      auth.clientId,
+      normalizeAllowedTags(auth.allowedTags)
     ]
   );
 
@@ -1317,13 +1325,15 @@ export function searchEntities(
                AND ($2::text[] IS NULL OR type = ANY($2))
                AND visibility = ANY($3)
                AND ${ownerSqlCondition('owner', '$4')}
-               AND ${scopedMemoryVisibilitySql('metadata', '$5')}`,
+               AND ${scopedMemoryVisibilitySql('metadata', '$5')}
+               AND ($6::text[] IS NULL OR tags && $6)`,
             [
               Array.from(allNeighborIds),
               auth.allowedTypes,
               auth.allowedVisibility,
               input.owner ?? null,
-              auth.clientId
+              auth.clientId,
+              normalizeAllowedTags(auth.allowedTags)
             ]
           );
 

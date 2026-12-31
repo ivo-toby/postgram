@@ -16,6 +16,7 @@ type CreateKeyInput = {
   scopes?: Scope[] | undefined;
   allowedTypes?: EntityType[] | null | undefined;
   allowedVisibility?: Visibility[] | undefined;
+  allowedTags?: string[] | null | undefined;
 };
 
 type CreateKeyResult = {
@@ -32,6 +33,7 @@ type ApiKeyRow = {
   scopes: Scope[];
   allowed_types: EntityType[] | null;
   allowed_visibility: Visibility[];
+  allowed_tags?: string[] | null;
   is_active: boolean;
   created_at: Date;
   last_used_at: Date | null;
@@ -72,6 +74,18 @@ function isPgErrorCode(error: unknown, code: string): boolean {
   );
 }
 
+export function normalizeAllowedTags(
+  tags?: readonly string[] | null
+): string[] | null {
+  if (!tags || tags.length === 0) {
+    return null;
+  }
+  const normalized = [
+    ...new Set(tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0))
+  ];
+  return normalized.length > 0 ? normalized : null;
+}
+
 function mapApiKeyRecord(row: ApiKeyRow): ApiKeyRecord {
   return {
     id: row.id,
@@ -82,6 +96,7 @@ function mapApiKeyRecord(row: ApiKeyRow): ApiKeyRecord {
     scopes: row.scopes,
     allowedTypes: row.allowed_types,
     allowedVisibility: row.allowed_visibility,
+    allowedTags: normalizeAllowedTags(row.allowed_tags),
     isActive: row.is_active,
     createdAt: row.created_at.toISOString(),
     lastUsedAt: row.last_used_at?.toISOString() ?? null
@@ -95,7 +110,8 @@ function toAuthContext(record: ApiKeyRecord): AuthContext {
     clientId: record.clientId,
     scopes: record.scopes,
     allowedTypes: record.allowedTypes,
-    allowedVisibility: record.allowedVisibility
+    allowedVisibility: record.allowedVisibility,
+    allowedTags: normalizeAllowedTags(record.allowedTags)
   };
 }
 
@@ -143,6 +159,23 @@ export function checkVisibilityAccess(
   }
 }
 
+export function checkTagAccess(
+  auth: AuthContext,
+  tags: readonly string[]
+): void {
+  const allowedTags = normalizeAllowedTags(auth.allowedTags);
+  if (!allowedTags) {
+    return;
+  }
+  const hasAllowedTag = tags.some((tag) => allowedTags.includes(tag));
+  if (!hasAllowedTag) {
+    throw new AppError(
+      ErrorCode.FORBIDDEN,
+      `Key '${auth.keyName}' is restricted to tags [${allowedTags.join(', ')}]`
+    );
+  }
+}
+
 export function createKey(
   pool: Pool | PoolClient,
   input: CreateKeyInput
@@ -164,9 +197,10 @@ export function createKey(
             key_prefix,
             scopes,
             allowed_types,
-            allowed_visibility
+            allowed_visibility,
+            allowed_tags
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
           RETURNING *
         `,
         [
@@ -176,7 +210,8 @@ export function createKey(
           keyPrefix,
           input.scopes ?? ['read'],
           input.allowedTypes ?? null,
-          input.allowedVisibility ?? ['shared']
+          input.allowedVisibility ?? ['shared'],
+          normalizeAllowedTags(input.allowedTags)
         ]
       );
 

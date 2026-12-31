@@ -1,12 +1,25 @@
 import type { Hono } from 'hono';
+import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import type { Pool } from 'pg';
 import type { Logger } from 'pino';
 
 import type { AuthContext } from '../auth/types.js';
 import { checkTypeAccess, requireScope } from '../auth/key-service.js';
+import {
+  listRecentActivity,
+  resolveVisibleActivityEvent
+} from '../services/activity-service.js';
 import type { EmbeddingService } from '../services/embedding-service.js';
-import { createEdge, deleteEdge, listEdges, expandGraph } from '../services/edge-service.js';
+import {
+  createEdge,
+  deleteEdge,
+  listEdges,
+  expandGraph,
+  getGraphHubs,
+  findShortestPath
+} from '../services/edge-service.js';
+import { subscribeAuditEvents } from '../util/audit.js';
 import { getEntityEmbeddings } from '../services/embedding-query-service.js';
 import {
   bulkArchiveEntities,
@@ -892,6 +905,187 @@ export function registerRestRoutes(
         metadata: edge.metadata,
         created_at: edge.createdAt
       }))
+    });
+  });
+
+  app.get('/api/graph/hubs', async (c) => {
+    const auth = c.get('auth');
+    const limit = c.req.query('limit')
+      ? parseQueryNumber(c.req.query('limit'), 20)
+      : undefined;
+    const type = c.req.query('type');
+    const visibility = c.req.query('visibility');
+    const owner = c.req.query('owner');
+    if (type && !entityTypeSchema.safeParse(type).success) {
+      throw toValidationError('Invalid entity type');
+    }
+    if (visibility && !visibilitySchema.safeParse(visibility).success) {
+      throw toValidationError('Invalid visibility');
+    }
+    if (owner && !ownerSchema.safeParse(owner).success) {
+      throw toValidationError('Invalid owner');
+    }
+
+    const result = await getGraphHubs(pool, auth, {
+      ...(limit !== undefined ? { limit } : {}),
+      ...(type !== undefined ? { type: type as EntityType } : {}),
+      ...(visibility !== undefined
+        ? { visibility: visibility as Visibility }
+        : {}),
+      ...(owner !== undefined ? { owner } : {})
+    });
+
+    if (result.isErr()) {
+      throw result.error;
+    }
+
+    return c.json({
+      hubs: result.value.map((hub) => ({
+        id: hub.id,
+        type: hub.type,
+        content: hub.content,
+        visibility: hub.visibility,
+        tags: hub.tags,
+        metadata: hub.metadata,
+        degree: hub.degree,
+        in_degree: hub.inDegree,
+        out_degree: hub.outDegree
+      }))
+    });
+  });
+
+  app.get('/api/graph/path', async (c) => {
+    const auth = c.get('auth');
+    const from = c.req.query('from');
+    const to = c.req.query('to');
+    if (!from || !to) {
+      throw toValidationError('Query parameters "from" and "to" are required');
+    }
+    const maxDepth = c.req.query('max_depth')
+      ? parseQueryNumber(c.req.query('max_depth'), 6)
+      : undefined;
+    const relationTypesRaw = c.req.query('relation_types');
+    const relationTypes = relationTypesRaw
+      ? relationTypesRaw.split(',').filter(Boolean)
+      : undefined;
+    const owner = c.req.query('owner');
+    if (owner && !ownerSchema.safeParse(owner).success) {
+      throw toValidationError('Invalid owner');
+    }
+
+    const result = await findShortestPath(pool, auth, from, to, {
+      ...(maxDepth !== undefined ? { maxDepth } : {}),
+      ...(relationTypes !== undefined ? { relationTypes } : {}),
+      ...(owner !== undefined ? { owner } : {})
+    });
+
+    if (result.isErr()) {
+      throw result.error;
+    }
+
+    const path = result.value;
+    return c.json({
+      found: path.found,
+      distance: path.distance,
+      node_ids: path.nodeIds,
+      entities: path.entities,
+      edges: path.edges.map((edge) => ({
+        id: edge.id,
+        source_id: edge.sourceId,
+        target_id: edge.targetId,
+        relation: edge.relation,
+        confidence: edge.confidence,
+        source: edge.source,
+        metadata: edge.metadata,
+        created_at: edge.createdAt
+      }))
+    });
+  });
+
+  app.get('/api/activity', async (c) => {
+    const auth = c.get('auth');
+    const limit = c.req.query('limit')
+      ? parseQueryNumber(c.req.query('limit'), 50)
+      : undefined;
+    const since = c.req.query('since');
+    const operation = c.req.query('operation');
+
+    const result = await listRecentActivity(pool, auth, {
+      ...(limit !== undefined ? { limit } : {}),
+      ...(since !== undefined ? { since } : {}),
+      ...(operation !== undefined ? { operation } : {})
+    });
+
+    if (result.isErr()) {
+      throw result.error;
+    }
+
+    return c.json({
+      entries: result.value.map((entry) => ({
+        id: entry.id,
+        operation: entry.operation,
+        entity_id: entry.entityId,
+        entity_type: entry.entityType,
+        client_name: entry.clientName,
+        details: entry.details,
+        timestamp: entry.timestamp
+      }))
+    });
+  });
+
+  app.get('/api/activity/stream', (c) => {
+    const auth = c.get('auth');
+    requireScope(auth, 'read');
+
+    return streamSSE(c, async (stream) => {
+      let closed = false;
+      let chain = Promise.resolve();
+
+      const unsubscribe = subscribeAuditEvents((event) => {
+        if (closed) return;
+        chain = chain
+          .then(async () => {
+            if (closed) return;
+            const visible = await resolveVisibleActivityEvent(pool, auth, event);
+            if (!visible || closed) return;
+            await stream.writeSSE({
+              id: visible.id,
+              event: 'activity',
+              data: JSON.stringify({
+                id: visible.id,
+                operation: visible.operation,
+                entity_id: visible.entityId,
+                entity_type: visible.entityType,
+                client_name: visible.clientName,
+                details: visible.details,
+                timestamp: visible.timestamp
+              })
+            });
+          })
+          .catch(() => {
+            // Swallow transient stream write errors on disconnect.
+          });
+      });
+
+      const heartbeat = setInterval(() => {
+        if (closed) return;
+        void stream.write(': ping\n\n').catch(() => {});
+      }, 15_000);
+
+      stream.onAbort(() => {
+        closed = true;
+        clearInterval(heartbeat);
+        unsubscribe();
+      });
+
+      await stream.writeSSE({
+        event: 'connected',
+        data: JSON.stringify({ timestamp: new Date().toISOString() })
+      });
+
+      await new Promise<void>((resolve) => {
+        stream.onAbort(() => resolve());
+      });
     });
   });
 }

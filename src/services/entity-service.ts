@@ -1,7 +1,13 @@
 import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
-import { checkTypeAccess, checkVisibilityAccess, requireScope } from '../auth/key-service.js';
+import {
+  checkTagAccess,
+  checkTypeAccess,
+  checkVisibilityAccess,
+  normalizeAllowedTags,
+  requireScope
+} from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { PaginatedResult, ServiceResult } from '../types/common.js';
 import type {
@@ -147,6 +153,7 @@ function assertEntityAccess(
   requireScope(auth, scope);
   checkTypeAccess(auth, entity.type);
   checkVisibilityAccess(auth, entity.visibility);
+  checkTagAccess(auth, entity.tags);
 }
 
 async function archiveEntityForDelete(
@@ -198,6 +205,7 @@ export function storeEntity(
       requireScope(auth, 'write');
       checkTypeAccess(auth, input.type);
       checkVisibilityAccess(auth, input.visibility ?? 'shared');
+      checkTagAccess(auth, input.tags ?? []);
 
       const result = await pool.query<EntityRow>(
         `
@@ -296,6 +304,7 @@ export function recallEntity(
       const entity = mapEntity(row);
       checkTypeAccess(auth, entity.type);
       checkVisibilityAccess(auth, entity.visibility);
+      checkTagAccess(auth, entity.tags);
       if (!matchesOwnerFilter(entity.owner, options.owner)) {
         throw new AppError(ErrorCode.NOT_FOUND, 'Entity not found');
       }
@@ -515,6 +524,7 @@ export function listEntities(
             AND ($6::text[] IS NULL OR tags @> $6)
             AND ($7::text[] IS NULL OR type = ANY($7))
             AND visibility = ANY($8)
+            AND ($12::text[] IS NULL OR tags && $12)
             AND (
               $11::text IS NULL
               OR (
@@ -537,7 +547,8 @@ export function listEntities(
           auth.allowedVisibility,
           limit,
           offset,
-          input.memoryRole ?? null
+          input.memoryRole ?? null,
+          normalizeAllowedTags(auth.allowedTags)
         ]
       );
 

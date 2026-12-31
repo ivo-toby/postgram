@@ -1,6 +1,8 @@
 import { useRef, useEffect, useCallback, useState, type ReactNode } from 'react';
 import { useSigma } from '../hooks/useSigma.ts';
 import { useGraphStyling } from '../hooks/useGraphStyling.ts';
+import type { ActivityFeed } from '../hooks/useActivityStream.ts';
+import { useLiveGraph } from '../hooks/useLiveGraph.ts';
 import { useLayout } from '../hooks/useLayout.ts';
 import type { LayoutType, Physics } from '../hooks/useLayout.ts';
 import type { useGraph } from '../hooks/useGraph.ts';
@@ -18,6 +20,8 @@ type Props = {
   selectedId: string | null;
   path: PathHighlight | null;
   physics: Physics;
+  activity: ActivityFeed;
+  showArchived: boolean;
   /** Changes when a bulk load finished and the layout should run again. */
   layoutRevision: number;
   onNodeClick: (nodeId: string) => void;
@@ -35,7 +39,7 @@ const PHYSICS_DELAY_MS = 150;
 type ContextMenu = { nodeId: string; x: number; y: number } | null;
 
 export default function GraphCanvas({
-  graphHook, api, depth, selectedId, path, physics, layoutRevision,
+  graphHook, api, depth, selectedId, path, physics, activity, showArchived, layoutRevision,
   onNodeClick, onNodeShiftClick, onStageClick, focus, children,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -74,7 +78,8 @@ export default function GraphCanvas({
     onClickStage: handleClickStage,
   });
 
-  useGraphStyling(sigmaControls.sigmaRef, graphHook.graph, { focusId: selectedId, path });
+  const { pulse } = useGraphStyling(sigmaControls.sigmaRef, graphHook.graph, { focusId: selectedId, path });
+  useLiveGraph({ activity, api, graphHook, pulse, keepDeleted: showArchived });
 
   const flightRef = useRef<{ id: string; at: number } | null>(null);
   const fitWhenSettledRef = useRef(false);

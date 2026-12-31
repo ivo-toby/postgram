@@ -101,6 +101,12 @@ function createGraphStore() {
       return relations;
     },
 
+    updateLabel(entity: Entity) {
+      if (graph.hasNode(entity.id)) {
+        graph.setNodeAttribute(entity.id, 'label', entityTitle(entity, 60) || entity.type);
+      }
+    },
+
     removeNode(id: string) {
       if (!graph.hasNode(id)) return;
       const neighbours = graph.neighbors(id);

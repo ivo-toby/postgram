@@ -7,6 +7,7 @@ import GraphPhysics from './components/GraphPhysics.tsx';
 import TopHubs from './components/TopHubs.tsx';
 import PathBreadcrumb from './components/PathBreadcrumb.tsx';
 import CommandBar from './components/CommandBar.tsx';
+import ActivityDrawer from './components/ActivityDrawer.tsx';
 import SearchBox from './components/SearchBox.tsx';
 import SearchResults from './components/SearchResults.tsx';
 import FilterChips from './components/FilterChips.tsx';
@@ -27,6 +28,7 @@ import { useGraph } from './hooks/useGraph.ts';
 import { useSearch } from './hooks/useSearch.ts';
 import { useQueue } from './hooks/useQueue.ts';
 import { useEntityDetail } from './hooks/useEntityDetail.ts';
+import { useActivityStream } from './hooks/useActivityStream.ts';
 import { usePathTrace } from './hooks/usePathTrace.ts';
 import { DEFAULT_PHYSICS, type Physics } from './hooks/useLayout.ts';
 import { loadHubEdges } from './lib/graphData.ts';
@@ -159,6 +161,7 @@ function AuthenticatedApp({
   const queueHook = useQueue(api);
   const detailHook = useEntityDetail(api, selectedNodeId);
   const { trace, run: runPathTrace, clear: clearPath } = usePathTrace(api);
+  const activity = useActivityStream(api, currentPage === 'graph' || currentPage === 'projector');
 
   useEffect(() => {
     if (!apiKey) return;
@@ -213,7 +216,8 @@ function AuthenticatedApp({
     return () => { cancelled = true; };
   }, [api, currentPage, graphLoaded, graphHook]);
 
-  // Edges arrive from expansion, paths and hubs; keep the relation chips in step.
+  // Nodes and edges arrive from expansion, paths, hubs and live activity; the new
+  // set re-renders the relation chips and the labels read from the graph.
   useEffect(() => {
     const { graph } = graphHook;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -222,10 +226,12 @@ function AuthenticatedApp({
       timer = setTimeout(() => setLoadedRelations(graphHook.getLoadedRelations()), 50);
     };
     update();
+    graph.on('nodeAdded', update);
     graph.on('edgeAdded', update);
     graph.on('cleared', update);
     return () => {
       clearTimeout(timer);
+      graph.off('nodeAdded', update);
       graph.off('edgeAdded', update);
       graph.off('cleared', update);
     };
@@ -330,6 +336,10 @@ function AuthenticatedApp({
       return error instanceof Error ? error.message : 'Search failed';
     }
   }, [resolveEntity, tracePath]);
+
+  const getNodeLabel = useCallback((id: string): string | null =>
+    graphHook.graph.hasNode(id) ? String(graphHook.graph.getNodeAttribute(id, 'label')) : null,
+  [graphHook]);
 
   const pathHighlight = useMemo(
     () => trace.status === 'found'
@@ -488,9 +498,7 @@ function AuthenticatedApp({
             entityId={detailHook.entity.id}
             onNavigate={openNode}
             getLabel={(id) =>
-              graphHook.graph.hasNode(id)
-                ? String(graphHook.graph.getNodeAttribute(id, 'label') ?? id.slice(0, 8))
-                : id.slice(0, 8)
+              getNodeLabel(id) ?? id.slice(0, 8)
             }
           />
         </div>
@@ -520,6 +528,8 @@ function AuthenticatedApp({
           selectedId={selectedNodeId}
           path={pathHighlight}
           physics={physics}
+          activity={activity}
+          showArchived={showArchived}
           layoutRevision={layoutRevision}
           onNodeClick={handleNodeClick}
           onNodeShiftClick={handleNodeShiftClick}
@@ -534,6 +544,7 @@ function AuthenticatedApp({
             onToggle3d={() => onNavigate('projector')}
             onTracePath={handleTraceCommand}
           />
+          <ActivityDrawer feed={activity} getLabel={getNodeLabel} onOpenEntity={openNode} />
         </GraphCanvas>
       }
       rightOpen={rightOpen}

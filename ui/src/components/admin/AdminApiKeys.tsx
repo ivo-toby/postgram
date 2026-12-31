@@ -46,6 +46,10 @@ function isStepUpError(error: unknown): boolean {
   );
 }
 
+function parseTags(text: string): string[] {
+  return [...new Set(text.split(',').map(tag => tag.trim()).filter(Boolean))];
+}
+
 function checkboxClassName() {
   return 'h-4 w-4 rounded border-gray-700 bg-gray-950 text-blue-600 focus:ring-blue-500';
 }
@@ -81,6 +85,7 @@ export default function AdminApiKeys({
   const [selectedVisibility, setSelectedVisibility] = useState<Set<AdminVisibility>>(
     () => new Set(DEFAULT_VISIBILITY)
   );
+  const [allowedTags, setAllowedTags] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [plaintextKey, setPlaintextKey] = useState<string | null>(null);
@@ -177,6 +182,7 @@ export default function AdminApiKeys({
     setCreating(true);
     setCreateError(null);
     setPlaintextKey(null);
+    const tags = parseTags(allowedTags);
     try {
       const response = await api.createApiKey({
         name: name.trim(),
@@ -184,6 +190,7 @@ export default function AdminApiKeys({
         scopes: Array.from(selectedScopes),
         allowedTypes: Array.from(selectedTypes),
         allowedVisibility: Array.from(selectedVisibility),
+        ...(tags.length > 0 ? { allowedTags: tags } : {}),
       });
       setKeys(previous => [
         response.key,
@@ -192,6 +199,7 @@ export default function AdminApiKeys({
       setPlaintextKey(response.plaintextKey);
       setName('');
       setClientId('');
+      setAllowedTags('');
       setSelectedScopes(new Set(DEFAULT_SCOPES));
       setSelectedTypes(new Set(DEFAULT_ENTITY_TYPES));
       setSelectedVisibility(new Set(DEFAULT_VISIBILITY));
@@ -378,6 +386,17 @@ export default function AdminApiKeys({
               onChange={event => setClientId(event.target.value)}
             />
           </label>
+          <label className="flex flex-col gap-1 text-xs font-medium text-gray-300 lg:col-span-2">
+            <HelpLabel help="Limit this key to entities that carry at least one of these tags. Leave blank to allow every tag.">
+              Allowed tags (comma-separated)
+            </HelpLabel>
+            <input
+              className={inputClassName()}
+              value={allowedTags}
+              onChange={event => setAllowedTags(event.target.value)}
+              placeholder="homelab, garden"
+            />
+          </label>
         </div>
 
         <div className="mt-4 grid gap-4 xl:grid-cols-3">
@@ -472,6 +491,7 @@ export default function AdminApiKeys({
               <th scope="col" className="px-2 py-2 font-medium">Client</th>
               <th scope="col" className="px-2 py-2 font-medium">Scopes</th>
               <th scope="col" className="px-2 py-2 font-medium">Visibility</th>
+              <th scope="col" className="px-2 py-2 font-medium">Tags</th>
               <th scope="col" className="px-2 py-2 font-medium">Status</th>
               <th scope="col" className="px-2 py-2 font-medium">Action</th>
             </tr>
@@ -479,11 +499,11 @@ export default function AdminApiKeys({
           <tbody className="divide-y divide-gray-800">
             {loading ? (
               <tr>
-                <td className="px-2 py-3 text-gray-500" colSpan={6}>Loading keys</td>
+                <td className="px-2 py-3 text-gray-500" colSpan={7}>Loading keys</td>
               </tr>
             ) : keys.length === 0 ? (
               <tr>
-                <td className="px-2 py-3 text-gray-500" colSpan={6}>No API keys</td>
+                <td className="px-2 py-3 text-gray-500" colSpan={7}>No API keys</td>
               </tr>
             ) : keys.map(key => (
               <tr key={key.id} className="text-gray-300">
@@ -491,6 +511,17 @@ export default function AdminApiKeys({
                 <td className="px-2 py-2">{key.clientId}</td>
                 <td className="px-2 py-2">{key.scopes.join(', ')}</td>
                 <td className="px-2 py-2">{key.allowedVisibility.join(', ')}</td>
+                <td className="px-2 py-2">
+                  {key.allowedTags?.length ? (
+                    <div className="flex flex-wrap gap-1">
+                      {key.allowedTags.map(tag => (
+                        <span key={tag} className="rounded-full bg-gray-800 px-2 py-0.5 text-gray-200">{tag}</span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-gray-500">All</span>
+                  )}
+                </td>
                 <td className="px-2 py-2">
                   {key.isActive ? (
                     <span className="text-emerald-300">Active</span>

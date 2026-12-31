@@ -394,6 +394,7 @@ describe('Admin operations dashboard', () => {
             allowedTypes: ['interaction', 'memory', 'person', 'project', 'task'],
             allowedVisibility: ['shared', 'work'],
           });
+          expect(JSON.parse(String(init.body))).not.toHaveProperty('allowedTags');
         },
       },
     ]);
@@ -423,6 +424,36 @@ describe('Admin operations dashboard', () => {
       'pgm-admin-alpha-one-time-secret',
       'csrf-for-key-create'
     );
+  });
+
+  it('scopes a new API key to tags and lists them as badges', async () => {
+    const user = userEvent.setup();
+    const created: unknown[] = [];
+    mockFetch([
+      ...activeSessionRoutes(),
+      ...adminOpsRoutes({ keys: [{ ...keyOld, allowedTags: null }] }),
+      { path: '/admin/api/session/csrf', body: { csrfToken: 'csrf-tags' } },
+      {
+        path: '/admin/api/keys',
+        method: 'POST',
+        status: 201,
+        body: { plaintextKey: 'pgm-tagged-secret', key: { ...keyAlpha, allowedTags: ['homelab', 'garden'] } },
+        assert: init => { created.push(JSON.parse(String(init.body))); },
+      },
+    ]);
+
+    render(<AdminAuth />);
+    const form = await screen.findByRole('form', { name: 'Create API key' });
+    expect(within(await screen.findByRole('row', { name: /admin-old/ })).getByText('All')).toBeInTheDocument();
+    await user.type(within(form).getByLabelText('API key name'), 'admin-alpha');
+    await user.type(within(form).getByLabelText('Allowed tags (comma-separated)'), ' homelab, garden,, homelab ');
+    await user.click(within(form).getByRole('button', { name: 'Create key' }));
+
+    const row = await screen.findByRole('row', { name: /admin-alpha/ });
+    expect(created).toEqual([expect.objectContaining({ allowedTags: ['homelab', 'garden'] })]);
+    expect(within(row).getByText('homelab')).toBeInTheDocument();
+    expect(within(row).getByText('garden')).toBeInTheDocument();
+    expect(within(form).getByLabelText('Allowed tags (comma-separated)')).toHaveValue('');
   });
 
   it('uses the existing step-up flow when key creation requires recent admin step-up', async () => {

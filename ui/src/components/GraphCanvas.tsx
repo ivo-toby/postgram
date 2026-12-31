@@ -1,23 +1,43 @@
-import { useRef, useEffect, useCallback, useState } from 'react';
+import { useRef, useEffect, useCallback, useState, type ReactNode } from 'react';
 import { useSigma } from '../hooks/useSigma.ts';
+import { useGraphStyling } from '../hooks/useGraphStyling.ts';
 import { useLayout } from '../hooks/useLayout.ts';
-import type { LayoutType } from '../hooks/useLayout.ts';
+import type { LayoutType, Physics } from '../hooks/useLayout.ts';
 import type { useGraph } from '../hooks/useGraph.ts';
 import type { ApiClient } from '../lib/api.ts';
+import type { PathHighlight } from '../lib/graphStyle.ts';
 import GraphControls from './GraphControls.tsx';
+
+/** A request to fly to a node; a new object repeats the flight. */
+export type FocusRequest = { id: string };
 
 type Props = {
   graphHook: ReturnType<typeof useGraph>;
   api: ApiClient;
   depth: number;
+  selectedId: string | null;
+  path: PathHighlight | null;
+  physics: Physics;
+  /** Changes when a bulk load finished and the layout should run again. */
+  layoutRevision: number;
   onNodeClick: (nodeId: string) => void;
+  onNodeShiftClick: (nodeId: string) => void;
   onStageClick: () => void;
-  focusNodeId: string | null;
+  focus: FocusRequest | null;
+  /** Overlays inside the canvas area. */
+  children?: ReactNode;
 };
+
+/** How long after a flight a settling layout may still correct the camera. */
+const REFOCUS_WINDOW_MS = 3_000;
+const PHYSICS_DELAY_MS = 150;
 
 type ContextMenu = { nodeId: string; x: number; y: number } | null;
 
-export default function GraphCanvas({ graphHook, api, depth, onNodeClick, onStageClick, focusNodeId }: Props) {
+export default function GraphCanvas({
+  graphHook, api, depth, selectedId, path, physics, layoutRevision,
+  onNodeClick, onNodeShiftClick, onStageClick, focus, children,
+}: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenu>(null);
   const loadingRef = useRef(new Set<string>());
@@ -26,17 +46,18 @@ export default function GraphCanvas({ graphHook, api, depth, onNodeClick, onStag
     if (loadingRef.current.has(nodeId)) return;
     loadingRef.current.add(nodeId);
     api.expandGraph(nodeId, { depth }).then(data => {
-      graphHook.addNeighbours(data.entities);
+      graphHook.addNeighbours(data.entities, nodeId);
       graphHook.addEdges(data.edges);
     }).catch(console.error).finally(() => {
       loadingRef.current.delete(nodeId);
     });
   }, [api, depth, graphHook]);
 
-  const handleClickNode = useCallback((nodeId: string) => {
-    onNodeClick(nodeId);
+  const handleClickNode = useCallback((nodeId: string, shiftKey: boolean) => {
+    if (shiftKey) onNodeShiftClick(nodeId);
+    else onNodeClick(nodeId);
     expandNode(nodeId);
-  }, [onNodeClick, expandNode]);
+  }, [onNodeClick, onNodeShiftClick, expandNode]);
 
   const handleRightClickNode = useCallback((nodeId: string, x: number, y: number) => {
     setContextMenu({ nodeId, x, y });
@@ -53,29 +74,64 @@ export default function GraphCanvas({ graphHook, api, depth, onNodeClick, onStag
     onClickStage: handleClickStage,
   });
 
-  const layoutHook = useLayout(graphHook.graph);
+  useGraphStyling(sigmaControls.sigmaRef, graphHook.graph, { focusId: selectedId, path });
 
-  // Start force layout when the graph first receives nodes
+  const flightRef = useRef<{ id: string; at: number } | null>(null);
+  const fitWhenSettledRef = useRef(false);
+  const handleSettled = useCallback(() => {
+    if (fitWhenSettledRef.current) {
+      fitWhenSettledRef.current = false;
+      sigmaControls.fitGraph(graphHook.graph);
+      return;
+    }
+    const flight = flightRef.current;
+    if (flight && Date.now() - flight.at < REFOCUS_WINDOW_MS) {
+      sigmaControls.focusNode(flight.id, graphHook.graph);
+    }
+  }, [sigmaControls, graphHook]);
+
+  const layoutHook = useLayout(graphHook.graph, physics, handleSettled);
+
+  // Run the force layout when the first nodes arrive and after each bulk load.
   useEffect(() => {
     if (graphHook.graph.order > 0) {
       layoutHook.startForce();
     }
-    // Re-run only when node count transitions from 0 to >0
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graphHook.graph.order > 0]);
+  }, [graphHook.graph.order > 0, layoutRevision]);
 
   // Stop FA2 worker on unmount to avoid orphaned WebWorkers
   useEffect(() => () => layoutHook.stopWorker(), []);
 
-  // Focus on node when focusNodeId changes (e.g. from search result click).
-  // Also re-run when nodes are added, so focus works on the first lazy load.
+  // Re-run the layout from the current positions when a slider moves.
+  const appliedPhysicsRef = useRef(physics);
   useEffect(() => {
-    if (!focusNodeId) return;
-    if (!graphHook.graph.hasNode(focusNodeId)) return;
-    sigmaControls.focusNode(focusNodeId, graphHook.graph);
-  }, [focusNodeId, sigmaControls, graphHook.graph, graphHook.graph.order]);
+    if (appliedPhysicsRef.current === physics) return;
+    const timer = setTimeout(() => {
+      appliedPhysicsRef.current = physics;
+      sigmaControls.freezeBounds(true);
+      // The spread changes, so bring the camera along afterwards.
+      if (selectedId) flightRef.current = { id: selectedId, at: Date.now() };
+      fitWhenSettledRef.current = !selectedId;
+      layoutHook.switchLayout('force');
+    }, PHYSICS_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [physics, layoutHook, sigmaControls, selectedId]);
+
+  // Fly to a requested node and load its neighbours. The order dependency
+  // retries once the node arrives with a later load.
+  const handledFocusRef = useRef<FocusRequest | null>(null);
+  useEffect(() => {
+    if (!focus || handledFocusRef.current === focus) return;
+    if (!graphHook.graph.hasNode(focus.id)) return;
+    handledFocusRef.current = focus;
+    flightRef.current = { id: focus.id, at: Date.now() };
+    sigmaControls.focusNode(focus.id, graphHook.graph);
+    expandNode(focus.id);
+  }, [focus, sigmaControls, expandNode, graphHook.graph, graphHook.graph.order]);
 
   const handleLayoutChange = useCallback((next: LayoutType) => {
+    sigmaControls.freezeBounds(false);
     layoutHook.switchLayout(next, next === 'semantic' ? { api } : undefined);
     // Refresh sigma after layout positions have been written (semantic refreshes
     // again when the worker resolves, which is handled inside the hook).
@@ -104,15 +160,17 @@ export default function GraphCanvas({ graphHook, api, depth, onNodeClick, onStag
         onLayoutChange={handleLayoutChange}
         onZoomIn={sigmaControls.zoomIn}
         onZoomOut={sigmaControls.zoomOut}
-        onRedraw={() => { layoutHook.startForce(); sigmaControls.refresh(); }}
+        onRedraw={() => { sigmaControls.freezeBounds(false); layoutHook.switchLayout('force'); }}
         nodeCount={graphHook.graph.order}
         layoutLoading={layoutHook.layoutLoading}
       />
 
+      {children}
+
       {/* Context menu */}
       {contextMenu && (
         <div
-          className="absolute bg-gray-800 border border-gray-700 rounded-lg shadow-xl py-1 z-10 min-w-40"
+          className="absolute bg-gray-800 border border-gray-700 rounded-lg shadow-xl py-1 z-20 min-w-40"
           style={{ left: contextMenu.x, top: contextMenu.y }}
         >
           {[

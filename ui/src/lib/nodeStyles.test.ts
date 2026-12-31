@@ -14,16 +14,19 @@ describe('getNodeColor', () => {
 });
 
 describe('getNodeSize', () => {
-  it('returns larger size for document nodes with more edges', () => {
-    expect(getNodeSize('document', 20)).toBeGreaterThan(getNodeSize('document', 2));
+  it('grows with degree for every type', () => {
+    for (const type of ['document', 'memory', 'person', 'project', 'task', 'interaction']) {
+      expect(getNodeSize(type, 20)).toBeGreaterThan(getNodeSize(type, 2));
+    }
   });
 
-  it('returns fixed size for memory regardless of edge count', () => {
-    expect(getNodeSize('memory', 0)).toBe(getNodeSize('memory', 100));
+  it('grows logarithmically: each doubling adds the same amount', () => {
+    const step = getNodeSize('memory', 7) - getNodeSize('memory', 3);
+    expect(getNodeSize('memory', 15) - getNodeSize('memory', 7)).toBeCloseTo(step);
   });
 
-  it('caps size at 20 for very high edge counts', () => {
-    expect(getNodeSize('document', 10000)).toBe(20);
+  it('caps the size for very high degrees', () => {
+    expect(getNodeSize('document', 1_000_000)).toBe(18);
   });
 });
 

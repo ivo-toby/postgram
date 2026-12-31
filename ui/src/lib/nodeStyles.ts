@@ -8,22 +8,22 @@ export const ENTITY_COLORS: Record<string, string> = {
   default: '#6B7280',
 };
 
-const FIXED_SIZE_TYPES = new Set(['memory', 'task', 'interaction']);
-const FIXED_SIZES: Record<string, number> = {
-  memory: 8,
-  task: 6,
-  interaction: 6,
-  project: 12,
+const BASE_SIZES: Record<string, number> = {
+  project: 8,
+  document: 6,
+  person: 6,
 };
+const DEFAULT_BASE_SIZE = 5;
+const MAX_SIZE = 18;
 
 export function getNodeColor(type: string): string {
   return ENTITY_COLORS[type] ?? ENTITY_COLORS['default'];
 }
 
-export function getNodeSize(type: string, edgeCount: number): number {
-  if (FIXED_SIZE_TYPES.has(type)) return FIXED_SIZES[type] ?? 6;
-  if (type === 'project') return FIXED_SIZES['project'];
-  return Math.min(6 + Math.sqrt(edgeCount) * 2, 20);
+/** Grows logarithmically with degree, so hubs stand out without dominating. */
+export function getNodeSize(type: string, degree: number): number {
+  const base = BASE_SIZES[type] ?? DEFAULT_BASE_SIZE;
+  return Math.min(base + Math.log2(1 + degree) * 1.3, MAX_SIZE);
 }
 
 export function getNodeOpacity(enrichmentStatus: string | null): number {

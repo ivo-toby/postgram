@@ -8,11 +8,24 @@ import type { ProjectionRequest, ProjectionResponse } from '../workers/projectio
 
 export type LayoutType = 'force' | 'radial' | 'hierarchy' | 'semantic';
 
+export type Physics = {
+  /** ForceAtlas2 scaling ratio: how hard nodes push each other away. */
+  repel: number;
+  /** Relative resting length of an edge; 1 is the ForceAtlas2 default. */
+  linkLength: number;
+};
+
+export const DEFAULT_PHYSICS: Physics = { repel: 2, linkLength: 1 };
+
 const FORCE_DURATION_MS = 2000;
 const EMBEDDING_BATCH = 500;
 const SEMANTIC_SCALE = 100;
 
-export function useLayout(graph: Graph) {
+export function useLayout(graph: Graph, physics: Physics, onSettled: () => void) {
+  const physicsRef = useRef(physics);
+  physicsRef.current = physics;
+  const onSettledRef = useRef(onSettled);
+  onSettledRef.current = onSettled;
   const [layout, setLayout] = useState<LayoutType>('force');
   const [layoutLoading, setLayoutLoading] = useState(false);
   const supervisorRef = useRef<FA2LayoutSupervisor | null>(null);
@@ -41,19 +54,29 @@ export function useLayout(graph: Graph) {
 
     stopWorker();
 
+    const { repel, linkLength } = physicsRef.current;
     const supervisor = new FA2LayoutSupervisor(graph, {
+      // Repulsion falls with distance and attraction grows with weight times
+      // distance, so an edge settles at a length of 1 / sqrt(weight).
+      getEdgeWeight: () => 1 / (linkLength * linkLength),
       settings: {
         barnesHutOptimize: graph.order > 100,
-        gravity: 1,
-        scalingRatio: 2,
+        // Pull grows with distance, so unconnected nodes stay near the graph
+        // instead of drifting off and shrinking everything else.
+        strongGravityMode: true,
+        gravity: 0.05,
+        linLogMode: true,
+        scalingRatio: repel,
       },
     });
     supervisorRef.current = supervisor;
     supervisor.start();
 
     timerRef.current = setTimeout(() => {
-      supervisor.stop();
-      timerRef.current = null;
+      // Killed, not just stopped: a live supervisor respawns its worker for
+      // every node that is added later.
+      stopWorker();
+      onSettledRef.current();
     }, FORCE_DURATION_MS);
   }, [graph, stopWorker]);
 

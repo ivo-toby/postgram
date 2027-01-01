@@ -1,3 +1,18 @@
+## [1.42.0](https://github.com/ivo-toby/postgram/compare/cli-v1.41.2...cli-v1.42.0) (2027-01-01)
+
+### Features
+
+* add graph hubs/path, live activity SSE, and API-key tag scoping ([63314ff](https://github.com/ivo-toby/postgram/commit/63314ffe2aa93c5e5bc887c63daf8c53fd21fc48))
+
+### Bug Fixes
+
+* **activity:** scope the feed and end streams that should stop ([cf21c85](https://github.com/ivo-toby/postgram/commit/cf21c85fe7347158b6878a3988203b428b5733f8))
+* **auth:** enforce the tag limit on every path ([a0fccb6](https://github.com/ivo-toby/postgram/commit/a0fccb6bc24a363efcf25c10f1c94fd46eeee424))
+
+### Performance Improvements
+
+* speed up graph hubs and shortest path ([3ac164d](https://github.com/ivo-toby/postgram/commit/3ac164daadbb2e334e39f36679079a350a068e4f))
+
 ## [1.41.2](https://github.com/ivo-toby/postgram/compare/cli-v1.41.1...cli-v1.41.2) (2026-11-12)
 
 ### Bug Fixes

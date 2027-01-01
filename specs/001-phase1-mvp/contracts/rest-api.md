@@ -24,7 +24,7 @@ All error responses:
 | CONFLICT         | 409         | Version mismatch (optimistic locking) |
 | VALIDATION       | 400         | Invalid input (missing fields, bad types) |
 | UNAUTHORIZED     | 401         | Missing/invalid API key |
-| FORBIDDEN        | 403         | Key lacks required scope, type, or visibility |
+| FORBIDDEN        | 403         | Key lacks required scope, type, visibility, or tag |
 | EMBEDDING_FAILED | 502 | Query embedding generation failed during synchronous search |
 | INTERNAL         | 500         | Unexpected server error |
 
@@ -32,6 +32,36 @@ All error responses:
 
 Background enrichment failures are not API errors. They are reflected on the
 entity via `enrichment_status: "failed"`.
+
+## Key limits
+
+A key can be limited by type, visibility and tags (`allowed_tags`; null means no
+tag limit). All limits apply to every read and write, including recall, list,
+search, tasks, edges, embeddings and queue status. A tag-restricted key only
+reaches entities that carry at least one allowed tag, and cannot store or retag
+an entity without one. Document sync is refused for tag-restricted keys.
+
+## Graph and activity endpoints (scope `read`)
+
+Added after phase 1. Results contain only what the key may see, including
+session-context scoping.
+
+| Endpoint | Query parameters | Response |
+|----------|------------------|----------|
+| `GET /api/graph/hubs` | `limit` (default 20, max 100), `type`, `visibility`, `owner` | `{ hubs: [{id, type, content, visibility, tags, metadata, degree, in_degree, out_degree}] }` |
+| `GET /api/graph/path` | `from`, `to` (full UUIDs, required), `max_depth` (1-10, default 6), `relation_types` (comma-separated), `owner` | `{ found, distance, node_ids, entities, edges }` |
+| `GET /api/activity` | `limit` (default 50, max 200), `since` (ISO-8601), `operation`, `owner` | `{ entries: [{id, operation, entity_id, entity_type, client_name, details, timestamp}] }`, newest first |
+| `GET /api/activity/stream` | `owner` | Server-Sent Events: one `connected` event, then `activity` events with the entry fields above |
+
+Activity rules:
+
+- For workspace and session operations `entity_id` is a workspace id and
+  `entity_type` is null.
+- A key with any limit sees actions without an entity only when they are its
+  own, and gets `details` only for its own actions (`{}` otherwise).
+- Admin actions without an API key are not listed.
+- The stream checks the token before every event and heartbeat and closes when
+  it is no longer valid or the server shuts down.
 
 ## Endpoints
 

@@ -9,7 +9,8 @@ param on initial SSE connection. Auth context persists for the session.
 ## Tools
 
 All tools share the same auth context established at connection time.
-Behavior is identical to the corresponding REST endpoint.
+Behavior is identical to the corresponding REST endpoint, including the key's type,
+visibility and tag limits (see `rest-api.md`, "Key limits").
 
 ### store
 
@@ -95,8 +96,8 @@ Preview or archive stale `session_context` memories for the authenticated
 client scope.
 
 This tool never accepts a caller-provided client id. Scope is derived from the
-API key's `client_id`, and candidates are filtered by the key's memory type and
-visibility permissions. Promotion is intentionally not available through MCP;
+API key's `client_id`, and candidates are filtered by the key's memory type,
+visibility and tag permissions. Promotion is intentionally not available through MCP;
 LLM-assisted promotion remains an admin grooming operation.
 
 | Parameter  | Type     | Required | Default   |

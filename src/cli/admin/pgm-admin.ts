@@ -63,6 +63,7 @@ type ApiKeyRow = {
   scopes: string[];
   allowed_types: string[] | null;
   allowed_visibility: string[];
+  allowed_tags?: string[] | null;
   is_active: boolean;
   created_at: Date;
   last_used_at: Date | null;
@@ -276,6 +277,7 @@ keyCommand
   .option('--scopes <scopes>', 'comma-separated scopes', 'read')
   .option('--visibility <visibility>', 'comma-separated visibility values', 'shared')
   .option('--types <types>', 'comma-separated entity types')
+  .option('--tags <tags>', 'comma-separated tag allowlist (restricts access to matching entities)')
   .action(async (options, command) => {
     const json = isJsonMode(command);
 
@@ -285,7 +287,10 @@ keyCommand
         clientId: options.clientId,
         scopes: parseCommaList(options.scopes) as Scope[] | undefined,
         allowedTypes: parseCommaList(options.types) as EntityType[] | null | undefined,
-        allowedVisibility: parseCommaList(options.visibility) as Visibility[] | undefined
+        allowedVisibility: parseCommaList(options.visibility) as Visibility[] | undefined,
+        // An empty --tags must fail, not create a key without a tag limit.
+        allowedTags:
+          options.tags === undefined ? null : (parseCommaList(options.tags) ?? [])
       });
 
       if (created.isErr()) {
@@ -325,6 +330,7 @@ keyCommand
             scopes: row.scopes,
             allowedTypes: row.allowed_types,
             allowedVisibility: row.allowed_visibility,
+            allowedTags: row.allowed_tags ?? null,
             createdAt: row.created_at.toISOString(),
             lastUsedAt: row.last_used_at?.toISOString() ?? null
           }))
@@ -1227,7 +1233,8 @@ program
         clientId: null,
         scopes: ['read', 'write', 'delete'] as const,
         allowedTypes: null,
-        allowedVisibility: ['personal', 'work', 'shared'] as const
+        allowedVisibility: ['personal', 'work', 'shared'] as const,
+        allowedTags: null
       };
 
       let entitiesProcessed = 0;

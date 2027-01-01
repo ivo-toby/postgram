@@ -1,12 +1,26 @@
 import type { Hono } from 'hono';
+import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import type { Pool } from 'pg';
 import type { Logger } from 'pino';
 
 import type { AuthContext } from '../auth/types.js';
+import { validateBearerToken } from '../auth/bearer.js';
 import { checkTypeAccess, requireScope } from '../auth/key-service.js';
+import {
+  listRecentActivity,
+  resolveVisibleActivityEvent
+} from '../services/activity-service.js';
 import type { EmbeddingService } from '../services/embedding-service.js';
-import { createEdge, deleteEdge, listEdges, expandGraph } from '../services/edge-service.js';
+import {
+  createEdge,
+  deleteEdge,
+  listEdges,
+  expandGraph,
+  getGraphHubs,
+  findShortestPath
+} from '../services/edge-service.js';
+import { subscribeAuditEvents } from '../util/audit.js';
 import { getEntityEmbeddings } from '../services/embedding-query-service.js';
 import {
   bulkArchiveEntities,
@@ -297,6 +311,13 @@ function toSearchStoredEntity(entity: Entity, includeContent: boolean) {
 
 type RestApp = Hono<{ Variables: { auth: AuthContext } }>;
 
+function parseOwnerQuery(owner: string | undefined): string | undefined {
+  if (owner && !ownerSchema.safeParse(owner).success) {
+    throw toValidationError('Invalid owner');
+  }
+  return owner || undefined;
+}
+
 export function registerRestRoutes(
   app: RestApp,
   pool: Pool,
@@ -305,6 +326,8 @@ export function registerRestRoutes(
     logger?: Pick<Logger, 'debug' | 'warn'> | undefined;
     extractionEnabled?: boolean | undefined;
     searchDefaultThreshold?: number | undefined;
+    activityHeartbeatMs?: number | undefined;
+    shutdownSignal?: AbortSignal | undefined;
   } = {}
 ): void {
   app.post('/api/entities', async (c) => {
@@ -369,6 +392,7 @@ export function registerRestRoutes(
     const input = {
       clientId: auth.clientId,
       allowedVisibility: auth.allowedVisibility,
+      allowedTags: auth.allowedTags,
       now,
       limit: body.limit,
       olderThanMs: body.older_than_ms,
@@ -893,5 +917,209 @@ export function registerRestRoutes(
         created_at: edge.createdAt
       }))
     });
+  });
+
+  app.get('/api/graph/hubs', async (c) => {
+    const auth = c.get('auth');
+    const limit = c.req.query('limit')
+      ? parseQueryNumber(c.req.query('limit'), 20)
+      : undefined;
+    const type = c.req.query('type');
+    const visibility = c.req.query('visibility');
+    const owner = c.req.query('owner');
+    if (type && !entityTypeSchema.safeParse(type).success) {
+      throw toValidationError('Invalid entity type');
+    }
+    if (visibility && !visibilitySchema.safeParse(visibility).success) {
+      throw toValidationError('Invalid visibility');
+    }
+    if (owner && !ownerSchema.safeParse(owner).success) {
+      throw toValidationError('Invalid owner');
+    }
+
+    const result = await getGraphHubs(pool, auth, {
+      ...(limit !== undefined ? { limit } : {}),
+      ...(type !== undefined ? { type: type as EntityType } : {}),
+      ...(visibility !== undefined
+        ? { visibility: visibility as Visibility }
+        : {}),
+      ...(owner !== undefined ? { owner } : {})
+    });
+
+    if (result.isErr()) {
+      throw result.error;
+    }
+
+    return c.json({
+      hubs: result.value.map((hub) => ({
+        id: hub.id,
+        type: hub.type,
+        content: hub.content,
+        visibility: hub.visibility,
+        tags: hub.tags,
+        metadata: hub.metadata,
+        degree: hub.degree,
+        in_degree: hub.inDegree,
+        out_degree: hub.outDegree
+      }))
+    });
+  });
+
+  app.get('/api/graph/path', async (c) => {
+    const auth = c.get('auth');
+    const from = c.req.query('from');
+    const to = c.req.query('to');
+    if (!from || !to) {
+      throw toValidationError('Query parameters "from" and "to" are required');
+    }
+    const maxDepth = c.req.query('max_depth')
+      ? parseQueryNumber(c.req.query('max_depth'), 6)
+      : undefined;
+    const relationTypesRaw = c.req.query('relation_types');
+    const relationTypes = relationTypesRaw
+      ? relationTypesRaw.split(',').filter(Boolean)
+      : undefined;
+    const owner = c.req.query('owner');
+    if (owner && !ownerSchema.safeParse(owner).success) {
+      throw toValidationError('Invalid owner');
+    }
+
+    const result = await findShortestPath(pool, auth, from, to, {
+      ...(maxDepth !== undefined ? { maxDepth } : {}),
+      ...(relationTypes !== undefined ? { relationTypes } : {}),
+      ...(owner !== undefined ? { owner } : {})
+    });
+
+    if (result.isErr()) {
+      throw result.error;
+    }
+
+    const path = result.value;
+    return c.json({
+      found: path.found,
+      distance: path.distance,
+      node_ids: path.nodeIds,
+      entities: path.entities,
+      edges: path.edges.map((edge) => ({
+        id: edge.id,
+        source_id: edge.sourceId,
+        target_id: edge.targetId,
+        relation: edge.relation,
+        confidence: edge.confidence,
+        source: edge.source,
+        metadata: edge.metadata,
+        created_at: edge.createdAt
+      }))
+    });
+  });
+
+  app.get('/api/activity', async (c) => {
+    const auth = c.get('auth');
+    const limit = c.req.query('limit')
+      ? parseQueryNumber(c.req.query('limit'), 50)
+      : undefined;
+    const since = c.req.query('since');
+    const operation = c.req.query('operation');
+    const owner = parseOwnerQuery(c.req.query('owner'));
+
+    const result = await listRecentActivity(pool, auth, {
+      ...(owner !== undefined ? { owner } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(since !== undefined ? { since } : {}),
+      ...(operation !== undefined ? { operation } : {})
+    });
+
+    if (result.isErr()) {
+      throw result.error;
+    }
+
+    return c.json({
+      entries: result.value.map((entry) => ({
+        id: entry.id,
+        operation: entry.operation,
+        entity_id: entry.entityId,
+        entity_type: entry.entityType,
+        client_name: entry.clientName,
+        details: entry.details,
+        timestamp: entry.timestamp
+      }))
+    });
+  });
+
+  app.get('/api/activity/stream', (c) => {
+    requireScope(c.get('auth'), 'read');
+    const token = (c.req.header('Authorization') ?? '').slice('Bearer '.length);
+    const owner = parseOwnerQuery(c.req.query('owner'));
+
+    const response = streamSSE(c, async (stream) => {
+      let stop = () => {};
+      const stopped = new Promise<void>((resolve) => {
+        stop = resolve;
+      });
+      let open = true;
+      let chain = Promise.resolve();
+
+      // Everything is sent in order, and only after checking the token again:
+      // it can be revoked, expire or get other limits while the stream is open.
+      // Any failure ends the stream; the client can reconnect.
+      const send = (write: (auth: AuthContext) => Promise<void>) => {
+        chain = chain
+          .then(async () => {
+            if (!open) return;
+            const auth = await validateBearerToken(pool, token);
+            requireScope(auth, 'read');
+            await write(auth);
+          })
+          .catch(() => stop());
+      };
+
+      const unsubscribe = subscribeAuditEvents((event) =>
+        send(async (auth) => {
+          const visible = await resolveVisibleActivityEvent(pool, auth, event, {
+            owner
+          });
+          if (!visible) return;
+          await stream.writeSSE({
+            id: visible.id,
+            event: 'activity',
+            data: JSON.stringify({
+              id: visible.id,
+              operation: visible.operation,
+              entity_id: visible.entityId,
+              entity_type: visible.entityType,
+              client_name: visible.clientName,
+              details: visible.details,
+              timestamp: visible.timestamp
+            })
+          });
+        })
+      );
+      const heartbeat = setInterval(
+        () =>
+          send(async () => {
+            await stream.write(': ping\n\n');
+          }),
+        options.activityHeartbeatMs ?? 15_000
+      );
+      stream.onAbort(() => stop());
+      options.shutdownSignal?.addEventListener('abort', stop);
+      if (options.shutdownSignal?.aborted) stop();
+
+      try {
+        await stream.writeSSE({
+          event: 'connected',
+          data: JSON.stringify({ timestamp: new Date().toISOString() })
+        });
+        await stopped;
+      } finally {
+        open = false;
+        clearInterval(heartbeat);
+        unsubscribe();
+        options.shutdownSignal?.removeEventListener('abort', stop);
+      }
+    });
+    // A connection kept open for reuse would hold up a server shutdown.
+    response.headers.set('Connection', 'close');
+    return response;
   });
 }

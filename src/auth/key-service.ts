@@ -16,6 +16,7 @@ type CreateKeyInput = {
   scopes?: Scope[] | undefined;
   allowedTypes?: EntityType[] | null | undefined;
   allowedVisibility?: Visibility[] | undefined;
+  allowedTags?: string[] | null | undefined;
 };
 
 type CreateKeyResult = {
@@ -32,6 +33,7 @@ type ApiKeyRow = {
   scopes: Scope[];
   allowed_types: EntityType[] | null;
   allowed_visibility: Visibility[];
+  allowed_tags: string[] | null;
   is_active: boolean;
   created_at: Date;
   last_used_at: Date | null;
@@ -72,6 +74,21 @@ function isPgErrorCode(error: unknown, code: string): boolean {
   );
 }
 
+/**
+ * Only a missing list means "no limit". An empty list stays empty and matches
+ * nothing, so a mistake can never turn into an unrestricted key.
+ */
+export function normalizeAllowedTags(
+  tags?: readonly string[] | null
+): string[] | null {
+  if (!tags) {
+    return null;
+  }
+  return [
+    ...new Set(tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0))
+  ];
+}
+
 function mapApiKeyRecord(row: ApiKeyRow): ApiKeyRecord {
   return {
     id: row.id,
@@ -82,6 +99,7 @@ function mapApiKeyRecord(row: ApiKeyRow): ApiKeyRecord {
     scopes: row.scopes,
     allowedTypes: row.allowed_types,
     allowedVisibility: row.allowed_visibility,
+    allowedTags: normalizeAllowedTags(row.allowed_tags),
     isActive: row.is_active,
     createdAt: row.created_at.toISOString(),
     lastUsedAt: row.last_used_at?.toISOString() ?? null
@@ -95,7 +113,8 @@ function toAuthContext(record: ApiKeyRecord): AuthContext {
     clientId: record.clientId,
     scopes: record.scopes,
     allowedTypes: record.allowedTypes,
-    allowedVisibility: record.allowedVisibility
+    allowedVisibility: record.allowedVisibility,
+    allowedTags: record.allowedTags
   };
 }
 
@@ -143,12 +162,37 @@ export function checkVisibilityAccess(
   }
 }
 
+export function checkTagAccess(
+  auth: AuthContext,
+  tags: readonly string[]
+): void {
+  const { allowedTags } = auth;
+  if (!allowedTags) {
+    return;
+  }
+  const hasAllowedTag = tags.some((tag) => allowedTags.includes(tag));
+  if (!hasAllowedTag) {
+    throw new AppError(
+      ErrorCode.FORBIDDEN,
+      `Key '${auth.keyName}' is restricted to tags [${allowedTags.join(', ')}]`
+    );
+  }
+}
+
 export function createKey(
   pool: Pool | PoolClient,
   input: CreateKeyInput
 ): ServiceResult<CreateKeyResult> {
   return ResultAsync.fromPromise(
     (async () => {
+      const allowedTags = normalizeAllowedTags(input.allowedTags);
+      if (allowedTags?.length === 0) {
+        throw new AppError(
+          ErrorCode.VALIDATION,
+          'allowed tags must contain at least one tag; leave them out for no tag limit'
+        );
+      }
+
       const plaintextKey = generatePlaintextKey(input.name);
       const keyHash = await argon2.hash(plaintextKey, {
         type: argon2.argon2id
@@ -164,9 +208,10 @@ export function createKey(
             key_prefix,
             scopes,
             allowed_types,
-            allowed_visibility
+            allowed_visibility,
+            allowed_tags
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
           RETURNING *
         `,
         [
@@ -176,7 +221,8 @@ export function createKey(
           keyPrefix,
           input.scopes ?? ['read'],
           input.allowedTypes ?? null,
-          input.allowedVisibility ?? ['shared']
+          input.allowedVisibility ?? ['shared'],
+          allowedTags
         ]
       );
 

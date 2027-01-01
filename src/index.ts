@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 
-import { serve } from '@hono/node-server';
+import { serve, type ServerType } from '@hono/node-server';
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { Pool } from 'pg';
@@ -68,6 +68,9 @@ type AppOptions = {
   embeddingService?: EmbeddingService | undefined;
   logger?: Pick<Logger, 'debug' | 'warn' | 'error'> | undefined;
   extractionEnabled?: boolean | undefined;
+  activityHeartbeatMs?: number | undefined;
+  /** Ends the open activity streams when it aborts. */
+  shutdownSignal?: AbortSignal | undefined;
   oauth?:
     | {
         enabled: boolean;
@@ -105,6 +108,20 @@ export async function closeServerResources(
   await options.closeHttpServer();
   await options.flushPendingWrites();
   await options.closePool();
+}
+
+/**
+ * Stops accepting requests and waits for the running ones. Activity streams
+ * never finish by themselves, so they are ended first.
+ */
+export function stopHttpServer(
+  server: ServerType,
+  shutdown: AbortController
+): Promise<void> {
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+    shutdown.abort();
+  });
 }
 
 function getDefaultHealthStatus(): HealthStatus {
@@ -319,6 +336,8 @@ export function createApp(
       embeddingService: options.embeddingService,
       logger: options.logger,
       searchDefaultThreshold: options.searchDefaultThreshold,
+      activityHeartbeatMs: options.activityHeartbeatMs,
+      shutdownSignal: options.shutdownSignal,
       ...(options.extractionEnabled !== undefined
         ? { extractionEnabled: options.extractionEnabled }
         : {})
@@ -587,8 +606,10 @@ export async function startServer(): Promise<{
   };
   void workerLoop();
 
+  const shutdown = new AbortController();
   const app = createApp({
     pool,
+    shutdownSignal: shutdown.signal,
     workspaceDormantAfterDays: config.WORKSPACE_DORMANT_AFTER_DAYS,
     embeddingService,
     logger,
@@ -641,10 +662,7 @@ export async function startServer(): Promise<{
   const close = async () => {
     workerActive = false;
     await closeServerResources({
-      closeHttpServer: () =>
-        new Promise<void>((resolve) => {
-          server.close(() => resolve());
-        }),
+      closeHttpServer: () => stopHttpServer(server, shutdown),
       flushPendingWrites: () => embeddingService.flushPendingWrites(),
       closePool: () => pool.end()
     });

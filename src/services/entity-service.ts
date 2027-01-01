@@ -1,7 +1,17 @@
 import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
-import { checkTypeAccess, checkVisibilityAccess, requireScope } from '../auth/key-service.js';
+import {
+  checkEntityAccess,
+  entityAccessParams,
+  entityAccessSql
+} from '../auth/entity-access.js';
+import {
+  checkTagAccess,
+  checkTypeAccess,
+  checkVisibilityAccess,
+  requireScope
+} from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { PaginatedResult, ServiceResult } from '../types/common.js';
 import type {
@@ -145,8 +155,7 @@ function assertEntityAccess(
   scope: 'read' | 'write' | 'delete'
 ): void {
   requireScope(auth, scope);
-  checkTypeAccess(auth, entity.type);
-  checkVisibilityAccess(auth, entity.visibility);
+  checkEntityAccess(auth, entity);
 }
 
 async function archiveEntityForDelete(
@@ -198,6 +207,7 @@ export function storeEntity(
       requireScope(auth, 'write');
       checkTypeAccess(auth, input.type);
       checkVisibilityAccess(auth, input.visibility ?? 'shared');
+      checkTagAccess(auth, input.tags ?? []);
 
       const result = await pool.query<EntityRow>(
         `
@@ -294,8 +304,7 @@ export function recallEntity(
       }
 
       const entity = mapEntity(row);
-      checkTypeAccess(auth, entity.type);
-      checkVisibilityAccess(auth, entity.visibility);
+      checkEntityAccess(auth, entity);
       if (!matchesOwnerFilter(entity.owner, options.owner)) {
         throw new AppError(ErrorCode.NOT_FOUND, 'Entity not found');
       }
@@ -320,11 +329,14 @@ export function updateEntity(
       }
 
       const existing = mapEntity(existingRow);
-      checkTypeAccess(auth, existing.type);
-      checkVisibilityAccess(auth, existing.visibility);
+      // Before the version check: a conflict returns the current entity.
+      checkEntityAccess(auth, existing);
 
       const nextVisibility = input.visibility ?? existing.visibility;
       checkVisibilityAccess(auth, nextVisibility);
+      if (input.tags !== undefined) {
+        checkTagAccess(auth, input.tags);
+      }
 
       if (existing.version !== input.version) {
         throw new AppError(ErrorCode.CONFLICT, 'Version conflict', {
@@ -387,8 +399,11 @@ export function updateEntity(
         if (!updatedRow) {
           await client.query('ROLLBACK');
           const currentRow = await fetchEntityRow(pool, input.id);
+          const current = currentRow ? mapEntity(currentRow) : existing;
+          // The other update may have moved the entity out of scope.
+          checkEntityAccess(auth, current);
           throw new AppError(ErrorCode.CONFLICT, 'Version conflict', {
-            current: currentRow ? mapEntity(currentRow) : existing
+            current
           });
         }
 
@@ -513,18 +528,17 @@ export function listEntities(
             AND ($4::text IS NULL OR visibility = $4)
             AND ${ownerSqlCondition('owner', '$5')}
             AND ($6::text[] IS NULL OR tags @> $6)
-            AND ($7::text[] IS NULL OR type = ANY($7))
-            AND visibility = ANY($8)
+            AND ${entityAccessSql('', ['$10', '$11', '$12'])}
             AND (
-              $11::text IS NULL
+              $9::text IS NULL
               OR (
                 type = 'memory'
-                AND COALESCE(metadata->>'memory_role', 'durable_memory') = $11
+                AND COALESCE(metadata->>'memory_role', 'durable_memory') = $9
               )
             )
           ORDER BY created_at DESC
-          LIMIT $9
-          OFFSET $10
+          LIMIT $7
+          OFFSET $8
         `,
         [
           input.type ?? null,
@@ -533,11 +547,10 @@ export function listEntities(
           input.visibility ?? null,
           input.owner ?? null,
           input.tags?.length ? input.tags : null,
-          auth.allowedTypes,
-          auth.allowedVisibility,
           limit,
           offset,
-          input.memoryRole ?? null
+          input.memoryRole ?? null,
+          ...entityAccessParams(auth)
         ]
       );
 

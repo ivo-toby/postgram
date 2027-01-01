@@ -10,7 +10,8 @@ const auth: AuthContext = {
   clientId: 'tasks-key',
   scopes: ['read'],
   allowedTypes: null,
-  allowedVisibility: ['personal', 'work', 'shared']
+  allowedVisibility: ['personal', 'work', 'shared'],
+  allowedTags: null
 };
 
 function capture() {
@@ -29,6 +30,7 @@ describe('listTasks kind filter', () => {
 
     const [sql] = query.mock.calls[0] ?? [''];
     expect(sql).toContain("metadata->>'kind' IS NOT DISTINCT FROM 'feature'");
-    expect(query.mock.calls.map((call) => call[1].at(-1))).toEqual(['all', 'task', 'feature']);
+    // The kind is bound to $7.
+    expect(query.mock.calls.map((call) => call[1][6])).toEqual(['all', 'task', 'feature']);
   });
 });

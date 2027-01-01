@@ -452,6 +452,13 @@ API keys can be restricted by:
 - scopes: `read`, `write`, `delete`, `sync`
 - allowed entity types
 - allowed visibility levels
+- allowed tags (`key create --tags call-safe,public`)
+
+A key with allowed tags only reaches entities that have at least one of them,
+and must keep one of them on everything it stores or updates. Workspaces follow
+the tags of their linked feature. Data without tags is refused for such a key:
+document sync, workspace reports, machines and repository settings. Workspace
+hooks therefore need a key without a tag limit.
 
 ### 8. Task Management
 
@@ -940,6 +947,17 @@ capped at ~50 files or ~4 MB, whichever comes first.
 - `DELETE /api/edges/:id` — delete edge
 - `GET /api/entities/:id/edges` — list edges for entity
 - `GET /api/entities/:id/graph` — expand graph neighborhood
+- `GET /api/graph/hubs` — best-connected entities
+- `GET /api/graph/path?from=<id>&to=<id>` — shortest path between two entities
+
+### Activity
+
+- `GET /api/activity` — recent actions (`limit`, `since`, `operation`, `owner`)
+- `GET /api/activity/stream` — the same as Server-Sent Events (`owner`)
+
+Both show only what the key may see. Keys with a type, visibility or tag limit
+get details only for their own actions. The stream ends when the key is revoked
+or the token expires.
 
 ### Queue / enrichment
 
@@ -1037,7 +1055,7 @@ client discovers `/.well-known/oauth-protected-resource/mcp`, registers through
 
 The authorize page asks for an existing Postgram API key once. Tokens issued
 from that approval inherit the API key's scopes, `client_id`, allowed entity
-types, and allowed visibility. If the source API key is revoked, OAuth access
+types, allowed visibility and allowed tags. If the source API key is revoked, OAuth access
 and refresh tokens derived from it stop working. Existing `Authorization:
 Bearer <api-key>` clients and `/mcp?apiKey=...` keep working unchanged.
 

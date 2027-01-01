@@ -2,6 +2,7 @@ import { ResultAsync } from 'neverthrow';
 import type { Pool, PoolClient } from 'pg';
 import type { Logger } from 'pino';
 
+import { entityAccessSql, isUnrestricted } from '../auth/entity-access.js';
 import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
@@ -229,8 +230,7 @@ function hybridEntityFilterConditions(alias: HybridEntityAlias): string {
     ($10::boolean = true OR ${alias}.status IS DISTINCT FROM 'archived')
     AND ($2::text IS NULL OR ${alias}.type = $2)
     AND ($3::text[] IS NULL OR ${alias}.tags @> $3)
-    AND ($4::text[] IS NULL OR ${alias}.type = ANY($4))
-    AND ${alias}.visibility = ANY($5)
+    AND ${entityAccessSql(alias, ['$4', '$5', '$18'])}
     AND ($6::text IS NULL OR ${alias}.visibility = $6)
     AND ${ownerSqlCondition(`${alias}.owner`, '$7')}
     AND (
@@ -922,7 +922,8 @@ function hybridSearchValues(
     ctx.now,
     ctx.threshold,
     ctx.limit,
-    KEYWORD_CANDIDATE_CAP
+    KEYWORD_CANDIDATE_CAP,
+    auth.allowedTags
   ];
 }
 
@@ -950,12 +951,8 @@ async function executeHybridSearch(
 }
 
 function isBroadSearch(auth: AuthContext, input: SearchInput): boolean {
-  const allVisibilities: Visibility[] = ['personal', 'work', 'shared'];
   return (
-    auth.allowedTypes === null &&
-    allVisibilities.every((visibility) =>
-      auth.allowedVisibility.includes(visibility)
-    ) &&
+    isUnrestricted(auth) &&
     input.type === undefined &&
     !input.tags?.length &&
     input.visibility === undefined &&
@@ -978,8 +975,7 @@ async function countFilteredChunks(
        WHERE ($1::boolean = true OR e.status IS DISTINCT FROM 'archived')
          AND ($2::text IS NULL OR e.type = $2)
          AND ($3::text[] IS NULL OR e.tags @> $3)
-         AND ($4::text[] IS NULL OR e.type = ANY($4))
-         AND e.visibility = ANY($5)
+         AND ${entityAccessSql('e', ['$4', '$5', '$11'])}
          AND ($6::text IS NULL OR e.visibility = $6)
          AND ${ownerSqlCondition('e.owner', '$7')}
          AND (
@@ -1002,7 +998,8 @@ async function countFilteredChunks(
       input.owner ?? null,
       input.memoryRole ?? null,
       auth.clientId,
-      EXACT_SEARCH_MAX_CHUNKS + 1
+      EXACT_SEARCH_MAX_CHUNKS + 1,
+      auth.allowedTags
     ]
   );
   return Number(rows.rows[0]?.chunk_count ?? '0');
@@ -1159,10 +1156,8 @@ async function fetchSearchEdgeSummaries(
       JOIN entities tgt ON tgt.id = result_edges.target_id
       WHERE src.status IS DISTINCT FROM 'archived'
         AND tgt.status IS DISTINCT FROM 'archived'
-        AND ($2::text[] IS NULL OR src.type = ANY($2))
-        AND ($2::text[] IS NULL OR tgt.type = ANY($2))
-        AND src.visibility = ANY($3)
-        AND tgt.visibility = ANY($3)
+        AND ${entityAccessSql('src', ['$2', '$3', '$6'])}
+        AND ${entityAccessSql('tgt', ['$2', '$3', '$6'])}
         AND ${ownerSqlCondition('src.owner', '$4')}
         AND ${ownerSqlCondition('tgt.owner', '$4')}
         AND ${scopedMemoryVisibilitySql('src.metadata', '$5')}
@@ -1173,7 +1168,8 @@ async function fetchSearchEdgeSummaries(
       auth.allowedTypes,
       auth.allowedVisibility,
       input.owner ?? null,
-      auth.clientId
+      auth.clientId,
+      auth.allowedTags
     ]
   );
 
@@ -1314,8 +1310,7 @@ export function searchEntities(
             `SELECT id, type, ${neighborContentProjection}, metadata FROM entities
              WHERE id = ANY($1)
                AND status IS DISTINCT FROM 'archived'
-               AND ($2::text[] IS NULL OR type = ANY($2))
-               AND visibility = ANY($3)
+               AND ${entityAccessSql('', ['$2', '$3', '$6'])}
                AND ${ownerSqlCondition('owner', '$4')}
                AND ${scopedMemoryVisibilitySql('metadata', '$5')}`,
             [
@@ -1323,7 +1318,8 @@ export function searchEntities(
               auth.allowedTypes,
               auth.allowedVisibility,
               input.owner ?? null,
-              auth.clientId
+              auth.clientId,
+              auth.allowedTags
             ]
           );
 

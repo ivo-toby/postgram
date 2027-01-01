@@ -11,6 +11,8 @@ export type ApiKeyRecord = {
   scopes: Scope[];
   allowedTypes: EntityType[] | null;
   allowedVisibility: Visibility[];
+  /** null means no tag limit; a list limits the key to entities with one of them. */
+  allowedTags: string[] | null;
   isActive: boolean;
   createdAt: string;
   lastUsedAt: string | null;
@@ -23,4 +25,6 @@ export type AuthContext = {
   scopes: Scope[];
   allowedTypes: EntityType[] | null;
   allowedVisibility: Visibility[];
+  /** null means no tag limit; a list limits the key to entities with one of them. */
+  allowedTags: string[] | null;
 };

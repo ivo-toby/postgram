@@ -2,10 +2,11 @@ import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
 import {
-  checkTypeAccess,
-  checkVisibilityAccess,
-  requireScope
-} from '../auth/key-service.js';
+  checkEntityAccess,
+  entityAccessParams,
+  entityAccessSql
+} from '../auth/entity-access.js';
+import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
 import type {
@@ -49,6 +50,7 @@ type EntityAccessRow = {
   visibility: Visibility;
   owner: string | null;
   status: EntityStatus | null;
+  tags: string[];
 };
 
 type CreateEdgeInput = {
@@ -137,7 +139,7 @@ async function enforceEntityAccess(
   const uniqueIds = [...new Set(entityIds)];
   const rows = await pool.query<EntityAccessRow>(
     `
-      SELECT id, type, visibility, owner, status
+      SELECT id, type, visibility, owner, status, tags
       FROM entities
       WHERE id = ANY($1)
     `,
@@ -152,8 +154,7 @@ async function enforceEntityAccess(
       throw new AppError(ErrorCode.NOT_FOUND, 'Entity not found');
     }
 
-    checkTypeAccess(auth, entity.type);
-    checkVisibilityAccess(auth, entity.visibility);
+    checkEntityAccess(auth, entity);
     if (!matchesOwnerFilter(entity.owner, owner)) {
       throw new AppError(ErrorCode.NOT_FOUND, 'Entity not found');
     }
@@ -291,6 +292,11 @@ export function listEdges(
         params.push(options.relation);
         whereClause = `${whereClause} AND edges.relation = $${params.length}`;
       }
+      const access = [
+        `$${params.length + 1}`,
+        `$${params.length + 2}`,
+        `$${params.length + 3}`
+      ] as const;
 
       const result = await pool.query<EdgeRow>(
         `
@@ -301,15 +307,17 @@ export function listEdges(
           WHERE ${whereClause}
             AND src.status IS DISTINCT FROM 'archived'
             AND tgt.status IS DISTINCT FROM 'archived'
-            AND ($${params.length + 1}::text[] IS NULL OR src.type = ANY($${params.length + 1}))
-            AND ($${params.length + 1}::text[] IS NULL OR tgt.type = ANY($${params.length + 1}))
-            AND src.visibility = ANY($${params.length + 2})
-            AND tgt.visibility = ANY($${params.length + 2})
-            AND ${ownerSqlCondition('src.owner', `$${params.length + 3}`)}
-            AND ${ownerSqlCondition('tgt.owner', `$${params.length + 3}`)}
+            AND ${entityAccessSql('src', access)}
+            AND ${entityAccessSql('tgt', access)}
+            AND ${ownerSqlCondition('src.owner', `$${params.length + 4}`)}
+            AND ${ownerSqlCondition('tgt.owner', `$${params.length + 4}`)}
           ORDER BY edges.created_at DESC
         `,
-        [...params, auth.allowedTypes, auth.allowedVisibility, options.owner ?? null]
+        [
+          ...params,
+          ...entityAccessParams(auth),
+          options.owner ?? null
+        ]
       );
 
       return result.rows.map(mapEdge);
@@ -365,10 +373,8 @@ export function expandGraph(
               AND ($3::text[] IS NULL OR e.relation = ANY($3))
               AND src.status IS DISTINCT FROM 'archived'
               AND tgt.status IS DISTINCT FROM 'archived'
-              AND ($4::text[] IS NULL OR src.type = ANY($4))
-              AND ($4::text[] IS NULL OR tgt.type = ANY($4))
-              AND src.visibility = ANY($5)
-              AND tgt.visibility = ANY($5)
+              AND ${entityAccessSql('src', ['$4', '$5', '$8'])}
+              AND ${entityAccessSql('tgt', ['$4', '$5', '$8'])}
               AND ${ownerSqlCondition('src.owner', '$6')}
               AND ${ownerSqlCondition('tgt.owner', '$6')}
               AND ${scopedMemoryVisibilitySql('src.metadata', '$7')}
@@ -383,7 +389,8 @@ export function expandGraph(
           auth.allowedTypes,
           auth.allowedVisibility,
           options.owner ?? null,
-          auth.clientId
+          auth.clientId,
+          auth.allowedTags
         ]
       );
 
@@ -411,11 +418,16 @@ export function expandGraph(
           FROM entities
           WHERE id = ANY($1)
             AND status IS DISTINCT FROM 'archived'
-            AND ($2::text[] IS NULL OR type = ANY($2))
-            AND visibility = ANY($3)
+            AND ${entityAccessSql('', ['$2', '$3', '$5'])}
             AND ${ownerSqlCondition('owner', '$4')}
         `,
-        [reachableIds, auth.allowedTypes, auth.allowedVisibility, options.owner ?? null]
+        [
+          reachableIds,
+          auth.allowedTypes,
+          auth.allowedVisibility,
+          options.owner ?? null,
+          auth.allowedTags
+        ]
       );
 
       return {
@@ -424,5 +436,328 @@ export function expandGraph(
       };
     })(),
     (error) => toAppError(error, 'Failed to expand graph')
+  );
+}
+
+export type GraphHub = {
+  id: string;
+  type: EntityType;
+  content: string | null;
+  visibility: Visibility;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  degree: number;
+  inDegree: number;
+  outDegree: number;
+};
+
+export function getGraphHubs(
+  pool: Pool,
+  auth: AuthContext,
+  options: {
+    limit?: number | undefined;
+    type?: EntityType | undefined;
+    visibility?: Visibility | undefined;
+    owner?: string | undefined;
+  } = {}
+): ServiceResult<GraphHub[]> {
+  return ResultAsync.fromPromise(
+    (async () => {
+      requireScope(auth, 'read');
+
+      const limit = Math.min(Math.max(options.limit ?? 20, 1), 100);
+
+      const result = await pool.query<{
+        id: string;
+        type: EntityType;
+        content: string | null;
+        visibility: Visibility;
+        tags: string[];
+        metadata: Record<string, unknown>;
+        in_degree: string;
+        out_degree: string;
+        degree: string;
+      }>(
+        `
+          -- NOT MATERIALIZED keeps the primary key usable in the joins below. As
+          -- a temporary list it has no index, and without table statistics the
+          -- planner may scan that whole list for every edge.
+          WITH visible_entities AS NOT MATERIALIZED (
+            SELECT id, type, visibility
+            FROM entities
+            WHERE status IS DISTINCT FROM 'archived'
+              AND ${entityAccessSql('', ['$1', '$2', '$5'])}
+              AND ${ownerSqlCondition('owner', '$3')}
+              AND ${scopedMemoryVisibilitySql('metadata', '$4')}
+          ),
+          visible_edges AS (
+            SELECT e.source_id, e.target_id
+            FROM edges e
+            JOIN visible_entities src ON src.id = e.source_id
+            JOIN visible_entities tgt ON tgt.id = e.target_id
+          ),
+          -- Counting each edge once per end avoids matching every entity
+          -- against every edge.
+          degrees AS (
+            SELECT
+              id,
+              SUM(incoming) AS in_degree,
+              SUM(outgoing) AS out_degree
+            FROM (
+              SELECT target_id AS id, 1 AS incoming, 0 AS outgoing FROM visible_edges
+              UNION ALL
+              SELECT source_id, 0, 1 FROM visible_edges
+            ) AS edge_ends
+            GROUP BY id
+          ),
+          top_hubs AS (
+            SELECT d.id, d.in_degree, d.out_degree
+            FROM degrees d
+            JOIN visible_entities ve ON ve.id = d.id
+            WHERE ($6::text IS NULL OR ve.type = $6)
+              AND ($7::text IS NULL OR ve.visibility = $7)
+            ORDER BY (d.in_degree + d.out_degree) DESC, d.id ASC
+            LIMIT $8
+          )
+          SELECT
+            e.id,
+            e.type,
+            e.content,
+            e.visibility,
+            e.tags,
+            e.metadata,
+            h.in_degree::text,
+            h.out_degree::text,
+            (h.in_degree + h.out_degree)::text AS degree
+          FROM top_hubs h
+          JOIN entities e ON e.id = h.id
+          ORDER BY (h.in_degree + h.out_degree) DESC, e.id ASC
+        `,
+        [
+          auth.allowedTypes,
+          auth.allowedVisibility,
+          options.owner ?? null,
+          auth.clientId,
+          auth.allowedTags,
+          options.type ?? null,
+          options.visibility ?? null,
+          limit
+        ]
+      );
+
+      return result.rows.map((row) => ({
+        id: row.id,
+        type: row.type,
+        content: row.content,
+        visibility: row.visibility,
+        tags: row.tags,
+        metadata: row.metadata,
+        degree: Number(row.degree),
+        inDegree: Number(row.in_degree),
+        outDegree: Number(row.out_degree)
+      }));
+    })(),
+    (error) => toAppError(error, 'Failed to compute graph hubs')
+  );
+}
+
+export type ShortestPathResult = {
+  found: boolean;
+  distance: number | null;
+  nodeIds: string[];
+  entities: Array<{
+    id: string;
+    type: string;
+    content: string | null;
+    metadata: Record<string, unknown>;
+  }>;
+  edges: Edge[];
+};
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Walks outwards one hop at a time and visits each node once, so the work is
+ * bounded by the size of the graph instead of the number of possible routes.
+ * Returns the ids from `fromId` to `toId`, or null beyond `maxDepth` hops.
+ */
+async function searchBreadthFirst(
+  fromId: string,
+  toId: string,
+  maxDepth: number,
+  loadSteps: (frontier: string[]) => Promise<Array<[parentId: string, nextId: string]>>
+): Promise<string[] | null> {
+  const parents = new Map<string, string | null>([[fromId, null]]);
+  let frontier = [fromId];
+
+  for (let depth = 0; depth < maxDepth && frontier.length > 0; depth++) {
+    const reached: string[] = [];
+    for (const [parentId, nextId] of await loadSteps(frontier)) {
+      if (parents.has(nextId)) continue;
+      parents.set(nextId, parentId);
+      reached.push(nextId);
+    }
+
+    if (parents.has(toId)) {
+      const path: string[] = [];
+      for (let id: string | null = toId; id !== null; id = parents.get(id) ?? null) {
+        path.unshift(id);
+      }
+      return path;
+    }
+    frontier = reached;
+  }
+
+  return null;
+}
+
+export function findShortestPath(
+  pool: Pool,
+  auth: AuthContext,
+  fromId: string,
+  toId: string,
+  options: {
+    maxDepth?: number | undefined;
+    relationTypes?: string[] | undefined;
+    owner?: string | undefined;
+  } = {}
+): ServiceResult<ShortestPathResult> {
+  return ResultAsync.fromPromise(
+    (async () => {
+      if (!UUID_RE.test(fromId) || !UUID_RE.test(toId)) {
+        throw new AppError(
+          ErrorCode.VALIDATION,
+          'from and to must be full UUIDs'
+        );
+      }
+
+      const maxDepth = options.maxDepth ?? 6;
+      if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 10) {
+        throw new AppError(
+          ErrorCode.VALIDATION,
+          'max_depth must be an integer between 1 and 10'
+        );
+      }
+
+      await enforceEntityAccess(pool, auth, [fromId, toId], 'read', options.owner);
+
+      const relationFilter = options.relationTypes?.length
+        ? options.relationTypes
+        : null;
+
+      if (fromId === toId) {
+        const entityRows = await pool.query<{
+          id: string;
+          type: string;
+          content: string | null;
+          metadata: Record<string, unknown>;
+        }>('SELECT id, type, content, metadata FROM entities WHERE id = $1', [
+          fromId
+        ]);
+        return {
+          found: true,
+          distance: 0,
+          nodeIds: [fromId],
+          entities: entityRows.rows,
+          edges: []
+        };
+      }
+
+      const nodeIds = await searchBreadthFirst(fromId, toId, maxDepth, async (frontier) => {
+        const { rows } = await pool.query<{ parent_id: string; next_id: string }>(
+          `
+            WITH steps AS (
+              SELECT source_id AS parent_id, target_id AS next_id
+              FROM edges
+              WHERE source_id = ANY($1) AND ($2::text[] IS NULL OR relation = ANY($2))
+              UNION
+              SELECT target_id, source_id
+              FROM edges
+              WHERE target_id = ANY($1) AND ($2::text[] IS NULL OR relation = ANY($2))
+            )
+            SELECT steps.parent_id, steps.next_id
+            FROM steps
+            JOIN entities parent ON parent.id = steps.parent_id
+            JOIN entities next ON next.id = steps.next_id
+            WHERE parent.status IS DISTINCT FROM 'archived'
+              AND next.status IS DISTINCT FROM 'archived'
+              AND ${entityAccessSql('parent', ['$3', '$4', '$7'])}
+              AND ${entityAccessSql('next', ['$3', '$4', '$7'])}
+              AND ${ownerSqlCondition('parent.owner', '$5')}
+              AND ${ownerSqlCondition('next.owner', '$5')}
+              AND ${scopedMemoryVisibilitySql('parent.metadata', '$6')}
+              AND ${scopedMemoryVisibilitySql('next.metadata', '$6')}
+            ORDER BY steps.next_id, steps.parent_id
+          `,
+          [
+            frontier,
+            relationFilter,
+            auth.allowedTypes,
+            auth.allowedVisibility,
+            options.owner ?? null,
+            auth.clientId,
+            auth.allowedTags
+          ]
+        );
+        return rows.map((row) => [row.parent_id, row.next_id]);
+      });
+
+      if (!nodeIds) {
+        return {
+          found: false,
+          distance: null,
+          nodeIds: [],
+          entities: [],
+          edges: []
+        };
+      }
+
+      const entityRows = await pool.query<{
+        id: string;
+        type: string;
+        content: string | null;
+        metadata: Record<string, unknown>;
+      }>(
+        'SELECT id, type, content, metadata FROM entities WHERE id = ANY($1)',
+        [nodeIds]
+      );
+      const entityById = new Map(entityRows.rows.map((e) => [e.id, e]));
+      const orderedEntities = nodeIds
+        .map((id) => entityById.get(id))
+        .filter((e): e is NonNullable<typeof e> => e !== undefined);
+
+      const edgeRows = await pool.query<EdgeRow>(
+        `
+          SELECT *
+          FROM edges
+          WHERE source_id = ANY($1)
+            AND target_id = ANY($1)
+            AND ($2::text[] IS NULL OR relation = ANY($2))
+        `,
+        [nodeIds, relationFilter]
+      );
+
+      // Keep only edges connecting consecutive nodes along the shortest path
+      const hopPairs = new Set<string>();
+      for (let i = 0; i < nodeIds.length - 1; i++) {
+        const a = nodeIds[i]!;
+        const b = nodeIds[i + 1]!;
+        hopPairs.add(`${a}:${b}`);
+        hopPairs.add(`${b}:${a}`);
+      }
+      const pathEdges = edgeRows.rows
+        .filter((row) => hopPairs.has(`${row.source_id}:${row.target_id}`))
+        .map(mapEdge);
+
+      return {
+        found: true,
+        distance: nodeIds.length - 1,
+        nodeIds,
+        entities: orderedEntities,
+        edges: pathEdges
+      };
+    })(),
+    (error) => toAppError(error, 'Failed to find shortest path')
   );
 }

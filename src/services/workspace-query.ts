@@ -7,6 +7,7 @@
 import { ResultAsync } from 'neverthrow';
 import type { Pool, PoolClient } from 'pg';
 
+import { entityAccessParams, entityAccessSql } from '../auth/entity-access.js';
 import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
@@ -56,8 +57,25 @@ function toAppError(error: unknown, fallbackMessage: string): AppError {
   return new AppError(ErrorCode.INTERNAL, fallbackMessage);
 }
 
-function taskTypeAllowed(auth: AuthContext): boolean {
-  return auth.allowedTypes === null || auth.allowedTypes.includes('task');
+/**
+ * FR-040: an unlinked workspace is personal and has no tags; a linked one
+ * follows its feature task. `w` is the workspaces alias, `e` the entities
+ * alias joined on `w.feature_id`. Placeholders as in `entityAccessSql`.
+ */
+export function workspaceAccessSql(
+  w: string,
+  e: string,
+  placeholders: readonly [string, string, string]
+): string {
+  const [, visibility, tags] = placeholders;
+  return `(
+    (
+      ${w}.feature_id IS NULL
+      AND 'personal' = ANY(${visibility}::text[])
+      AND ${tags}::text[] IS NULL
+    )
+    OR (${e}.type = 'task' AND ${entityAccessSql(e, placeholders)})
+  )`;
 }
 
 async function loadWorkspaceRows(
@@ -65,16 +83,10 @@ async function loadWorkspaceRows(
   auth: AuthContext,
   query: WorkspaceQuery
 ): Promise<WorkspaceListRow[]> {
-  const params: unknown[] = [auth.allowedVisibility, taskTypeAllowed(auth)];
+  const params: unknown[] = entityAccessParams(auth);
+  const clauses = [workspaceAccessSql('w', 'e', ['$1', '$2', '$3'])];
 
-  // FR-040: an unlinked workspace is personal; a linked one follows its
-  // feature (type task, visibility in allowedVisibility).
-  const clauses = [
-    "((w.feature_id IS NULL AND 'personal' = ANY($1::text[])) OR " +
-      "(e.type = 'task' AND e.visibility = ANY($1::text[]) AND $2::boolean))"
-  ];
-
-  let next = 3;
+  let next = 4;
   if (query.machine !== undefined) {
     clauses.push(`m.alias = $${next}`);
     params.push(query.machine);

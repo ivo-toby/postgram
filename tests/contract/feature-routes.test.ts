@@ -26,7 +26,8 @@ const writeAuth: AuthContext = {
   clientId: 'feature-routes-test',
   scopes: ['read', 'write'],
   allowedTypes: null,
-  allowedVisibility: ['personal', 'work', 'shared']
+  allowedVisibility: ['personal', 'work', 'shared'],
+  allowedTags: null
 };
 
 const readOnlyAuth: AuthContext = {

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  checkTagAccess,
   checkTypeAccess,
   checkVisibilityAccess,
+  normalizeAllowedTags,
   requireScope
 } from '../../src/auth/key-service.js';
 import type { AuthContext } from '../../src/auth/types.js';
@@ -18,6 +20,7 @@ function makeAuthContext(
     scopes: ['read', 'write'],
     allowedTypes: null,
     allowedVisibility: ['shared', 'work'],
+    allowedTags: null,
     ...overrides
   };
 }
@@ -85,5 +88,46 @@ describe('checkVisibilityAccess', () => {
         ),
       ErrorCode.FORBIDDEN
     );
+  });
+});
+
+describe('checkTagAccess', () => {
+  it('allows any tags when allowedTags is null', () => {
+    expect(() =>
+      checkTagAccess(makeAuthContext({ allowedTags: null }), [])
+    ).not.toThrow();
+  });
+
+  it('allows nothing when allowedTags is empty', () => {
+    expectAppError(
+      () => checkTagAccess(makeAuthContext({ allowedTags: [] }), ['private']),
+      ErrorCode.FORBIDDEN
+    );
+  });
+
+  it('allows entities carrying at least one allowed tag', () => {
+    expect(() =>
+      checkTagAccess(
+        makeAuthContext({ allowedTags: ['public-profile', 'call-safe'] }),
+        ['work', 'call-safe']
+      )
+    ).not.toThrow();
+  });
+
+  it('throws FORBIDDEN when entity tags do not overlap allowedTags', () => {
+    expectAppError(
+      () =>
+        checkTagAccess(
+          makeAuthContext({ allowedTags: ['call-safe'] }),
+          ['private', 'finance']
+        ),
+      ErrorCode.FORBIDDEN
+    );
+  });
+
+  it('normalizes whitespace and duplicates in allowedTags', () => {
+    expect(normalizeAllowedTags([' a ', 'b', 'a', '  '])).toEqual(['a', 'b']);
+    expect(normalizeAllowedTags(['  '])).toEqual([]);
+    expect(normalizeAllowedTags(null)).toBeNull();
   });
 });

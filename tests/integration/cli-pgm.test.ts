@@ -471,7 +471,8 @@ describe('pgm CLI', () => {
       clientId: 'codex-cli',
       scopes: ['read', 'write', 'delete'],
       allowedTypes: null,
-      allowedVisibility: ['personal']
+      allowedVisibility: ['personal'],
+      allowedTags: null
     };
 
     (

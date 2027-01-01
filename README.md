@@ -947,6 +947,17 @@ capped at ~50 files or ~4 MB, whichever comes first.
 - `DELETE /api/edges/:id` — delete edge
 - `GET /api/entities/:id/edges` — list edges for entity
 - `GET /api/entities/:id/graph` — expand graph neighborhood
+- `GET /api/graph/hubs` — best-connected entities
+- `GET /api/graph/path?from=<id>&to=<id>` — shortest path between two entities
+
+### Activity
+
+- `GET /api/activity` — recent actions (`limit`, `since`, `operation`, `owner`)
+- `GET /api/activity/stream` — the same as Server-Sent Events (`owner`)
+
+Both show only what the key may see. Keys with a type, visibility or tag limit
+get details only for their own actions. The stream ends when the key is revoked
+or the token expires.
 
 ### Queue / enrichment
 

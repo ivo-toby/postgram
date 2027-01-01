@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { appendAuditEntry } from '../../src/util/audit.js';
+import { insertAuditEntry } from '../../src/util/audit.js';
 import {
   createTestDatabase,
   resetTestDatabase,
@@ -280,7 +280,7 @@ describe('workspace tracking migration', () => {
     expect(sessions.rows).toHaveLength(0);
   });
 
-  it('lets appendAuditEntry join a client transaction that rolls back', async () => {
+  it('lets insertAuditEntry join a client transaction that rolls back', async () => {
     if (!database) {
       throw new Error('test database not initialized');
     }
@@ -289,7 +289,7 @@ describe('workspace tracking migration', () => {
 
     try {
       await client.query('BEGIN');
-      await appendAuditEntry(client, {
+      await insertAuditEntry(client, {
         operation: 'workspace_create',
         details: { rolledBack: true }
       });
@@ -311,7 +311,7 @@ describe('workspace tracking migration', () => {
 
     try {
       await commitClient.query('BEGIN');
-      await appendAuditEntry(commitClient, {
+      await insertAuditEntry(commitClient, {
         operation: 'workspace_link',
         details: { committed: true }
       });

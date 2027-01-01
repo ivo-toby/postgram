@@ -5,6 +5,7 @@ import type { Pool } from 'pg';
 import type { Logger } from 'pino';
 
 import type { AuthContext } from '../auth/types.js';
+import { validateBearerToken } from '../auth/bearer.js';
 import { checkTypeAccess, requireScope } from '../auth/key-service.js';
 import {
   listRecentActivity,
@@ -310,6 +311,13 @@ function toSearchStoredEntity(entity: Entity, includeContent: boolean) {
 
 type RestApp = Hono<{ Variables: { auth: AuthContext } }>;
 
+function parseOwnerQuery(owner: string | undefined): string | undefined {
+  if (owner && !ownerSchema.safeParse(owner).success) {
+    throw toValidationError('Invalid owner');
+  }
+  return owner || undefined;
+}
+
 export function registerRestRoutes(
   app: RestApp,
   pool: Pool,
@@ -318,6 +326,8 @@ export function registerRestRoutes(
     logger?: Pick<Logger, 'debug' | 'warn'> | undefined;
     extractionEnabled?: boolean | undefined;
     searchDefaultThreshold?: number | undefined;
+    activityHeartbeatMs?: number | undefined;
+    shutdownSignal?: AbortSignal | undefined;
   } = {}
 ): void {
   app.post('/api/entities', async (c) => {
@@ -1010,8 +1020,10 @@ export function registerRestRoutes(
       : undefined;
     const since = c.req.query('since');
     const operation = c.req.query('operation');
+    const owner = parseOwnerQuery(c.req.query('owner'));
 
     const result = await listRecentActivity(pool, auth, {
+      ...(owner !== undefined ? { owner } : {}),
       ...(limit !== undefined ? { limit } : {}),
       ...(since !== undefined ? { since } : {}),
       ...(operation !== undefined ? { operation } : {})
@@ -1035,58 +1047,79 @@ export function registerRestRoutes(
   });
 
   app.get('/api/activity/stream', (c) => {
-    const auth = c.get('auth');
-    requireScope(auth, 'read');
+    requireScope(c.get('auth'), 'read');
+    const token = (c.req.header('Authorization') ?? '').slice('Bearer '.length);
+    const owner = parseOwnerQuery(c.req.query('owner'));
 
-    return streamSSE(c, async (stream) => {
-      let closed = false;
+    const response = streamSSE(c, async (stream) => {
+      let stop = () => {};
+      const stopped = new Promise<void>((resolve) => {
+        stop = resolve;
+      });
+      let open = true;
       let chain = Promise.resolve();
 
-      const unsubscribe = subscribeAuditEvents((event) => {
-        if (closed) return;
+      // Everything is sent in order, and only after checking the token again:
+      // it can be revoked, expire or get other limits while the stream is open.
+      // Any failure ends the stream; the client can reconnect.
+      const send = (write: (auth: AuthContext) => Promise<void>) => {
         chain = chain
           .then(async () => {
-            if (closed) return;
-            const visible = await resolveVisibleActivityEvent(pool, auth, event);
-            if (!visible || closed) return;
-            await stream.writeSSE({
-              id: visible.id,
-              event: 'activity',
-              data: JSON.stringify({
-                id: visible.id,
-                operation: visible.operation,
-                entity_id: visible.entityId,
-                entity_type: visible.entityType,
-                client_name: visible.clientName,
-                details: visible.details,
-                timestamp: visible.timestamp
-              })
-            });
+            if (!open) return;
+            const auth = await validateBearerToken(pool, token);
+            requireScope(auth, 'read');
+            await write(auth);
           })
-          .catch(() => {
-            // Swallow transient stream write errors on disconnect.
+          .catch(() => stop());
+      };
+
+      const unsubscribe = subscribeAuditEvents((event) =>
+        send(async (auth) => {
+          const visible = await resolveVisibleActivityEvent(pool, auth, event, {
+            owner
           });
-      });
+          if (!visible) return;
+          await stream.writeSSE({
+            id: visible.id,
+            event: 'activity',
+            data: JSON.stringify({
+              id: visible.id,
+              operation: visible.operation,
+              entity_id: visible.entityId,
+              entity_type: visible.entityType,
+              client_name: visible.clientName,
+              details: visible.details,
+              timestamp: visible.timestamp
+            })
+          });
+        })
+      );
+      const heartbeat = setInterval(
+        () =>
+          send(async () => {
+            await stream.write(': ping\n\n');
+          }),
+        options.activityHeartbeatMs ?? 15_000
+      );
+      stream.onAbort(() => stop());
+      options.shutdownSignal?.addEventListener('abort', stop);
+      if (options.shutdownSignal?.aborted) stop();
 
-      const heartbeat = setInterval(() => {
-        if (closed) return;
-        void stream.write(': ping\n\n').catch(() => {});
-      }, 15_000);
-
-      stream.onAbort(() => {
-        closed = true;
+      try {
+        await stream.writeSSE({
+          event: 'connected',
+          data: JSON.stringify({ timestamp: new Date().toISOString() })
+        });
+        await stopped;
+      } finally {
+        open = false;
         clearInterval(heartbeat);
         unsubscribe();
-      });
-
-      await stream.writeSSE({
-        event: 'connected',
-        data: JSON.stringify({ timestamp: new Date().toISOString() })
-      });
-
-      await new Promise<void>((resolve) => {
-        stream.onAbort(() => resolve());
-      });
+        options.shutdownSignal?.removeEventListener('abort', stop);
+      }
     });
+    // A connection kept open for reuse would hold up a server shutdown.
+    response.headers.set('Connection', 'close');
+    return response;
   });
 }

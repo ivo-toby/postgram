@@ -1,12 +1,33 @@
 import { useEffect, useRef, useCallback, useMemo } from 'react';
 import Sigma from 'sigma';
 import type { SigmaEvents as SigmaEventMap } from 'sigma/types';
+import type { NodeHoverDrawingFunction } from 'sigma/rendering';
 import type Graph from 'graphology';
 
 type SigmaEvents = {
-  onClickNode?: (nodeId: string) => void;
+  onClickNode?: (nodeId: string, shiftKey: boolean) => void;
   onRightClickNode?: (nodeId: string, x: number, y: number) => void;
   onClickStage?: () => void;
+};
+
+/** Dark label card; Sigma's default is a white box. */
+const drawNodeHover: NodeHoverDrawingFunction = (context, data, settings) => {
+  context.beginPath();
+  context.arc(data.x, data.y, data.size + 2, 0, Math.PI * 2);
+  context.lineWidth = 2;
+  context.strokeStyle = '#FFFFFF';
+  context.stroke();
+  if (!data.label) return;
+
+  const size = settings.labelSize + 1;
+  context.font = `${settings.labelWeight} ${size}px ${settings.labelFont}`;
+  const x = data.x + data.size + 6;
+  context.beginPath();
+  context.roundRect(x, data.y - size, context.measureText(data.label).width + 12, size * 2, 4);
+  context.fillStyle = '#1F2937';
+  context.fill();
+  context.fillStyle = '#FFFFFF';
+  context.fillText(data.label, x + 6, data.y + size / 3);
 };
 
 export function useSigma(
@@ -30,7 +51,8 @@ export function useSigma(
       defaultNodeColor: '#3B82F6',
       labelFont: 'Inter, sans-serif',
       labelSize: 11,
-      labelColor: { color: '#9CA3AF' },
+      defaultDrawNodeHover: drawNodeHover,
+      labelColor: { attribute: 'labelColor', color: '#9CA3AF' },
     });
 
     sigmaRef.current = sigma;
@@ -66,8 +88,8 @@ export function useSigma(
     const sigma = sigmaRef.current;
     if (!sigma) return;
 
-    const handleClickNode: SigmaEventMap['clickNode'] = ({ node }) => {
-      events.onClickNode?.(node);
+    const handleClickNode: SigmaEventMap['clickNode'] = ({ node, event }) => {
+      events.onClickNode?.(node, 'shiftKey' in event.original && event.original.shiftKey);
     };
     const handleRightClickNode: SigmaEventMap['rightClickNode'] = ({ node, event }) => {
       events.onRightClickNode?.(node, event.x, event.y);
@@ -223,13 +245,52 @@ export function useSigma(
   const focusNode = useCallback((nodeId: string, g: Graph) => {
     const sigma = sigmaRef.current;
     if (!sigma || !g.hasNode(nodeId)) return;
+    // A node added moments ago has no display position until the next refresh.
+    sigma.refresh();
     const nodePosition = sigma.getNodeDisplayData(nodeId);
     if (nodePosition) {
       void sigma.getCamera().animate(
-        { x: nodePosition.x, y: nodePosition.y, ratio: 0.15 },
+        { x: nodePosition.x, y: nodePosition.y, ratio: 0.3 },
         { duration: 500 }
       );
     }
+  }, []);
+
+  /**
+   * Sigma rescales every layout to fit the view, which would hide a change in
+   * overall spread. Freezing the bounds makes such a change visible.
+   */
+  const freezeBounds = useCallback((frozen: boolean) => {
+    const sigma = sigmaRef.current;
+    if (!sigma) return;
+    if (frozen) {
+      if (!sigma.getCustomBBox()) sigma.setCustomBBox(sigma.getBBox());
+    } else if (sigma.getCustomBBox()) {
+      sigma.setCustomBBox(null);
+      // The camera was placed for the frozen bounds.
+      void sigma.getCamera().animatedReset({ duration: 300 });
+    }
+  }, []);
+
+  /** Moves the camera to show the whole graph while the bounds are frozen. */
+  const fitGraph = useCallback((g: Graph) => {
+    const sigma = sigmaRef.current;
+    const bounds = sigma?.getCustomBBox();
+    if (!sigma || !bounds || g.order === 0) return;
+    let [minX, maxX, minY, maxY] = [Infinity, -Infinity, Infinity, -Infinity];
+    g.forEachNode((_, attrs) => {
+      minX = Math.min(minX, attrs['x'] as number);
+      maxX = Math.max(maxX, attrs['x'] as number);
+      minY = Math.min(minY, attrs['y'] as number);
+      maxY = Math.max(maxY, attrs['y'] as number);
+    });
+    const span = Math.max(bounds.x[1] - bounds.x[0], bounds.y[1] - bounds.y[0]) || 1;
+    // Sigma maps the bounds onto a unit square centred on (0.5, 0.5).
+    void sigma.getCamera().animate({
+      x: 0.5 + ((minX + maxX) / 2 - (bounds.x[0] + bounds.x[1]) / 2) / span,
+      y: 0.5 + ((minY + maxY) / 2 - (bounds.y[0] + bounds.y[1]) / 2) / span,
+      ratio: Math.max(maxX - minX, maxY - minY) / span || 1,
+    }, { duration: 500 });
   }, []);
 
   const refresh = useCallback(() => {
@@ -239,7 +300,7 @@ export function useSigma(
   // Stable return — all callbacks above have empty-deps so their identity
   // never changes; wrapping in useMemo avoids effect churn in consumers.
   return useMemo(
-    () => ({ sigmaRef, zoomIn, zoomOut, focusNode, refresh }),
-    [zoomIn, zoomOut, focusNode, refresh],
+    () => ({ sigmaRef, zoomIn, zoomOut, focusNode, freezeBounds, fitGraph, refresh }),
+    [zoomIn, zoomOut, focusNode, freezeBounds, fitGraph, refresh],
   );
 }

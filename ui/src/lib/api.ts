@@ -1,4 +1,5 @@
-import type { Entity, Edge, SearchResponse, QueueStatus, GraphData, ListResponse, EntityEmbedding, TaskStatus } from './types.ts';
+import type { ActivityEntry, Entity, Edge, SearchResponse, QueueStatus, GraphData, GraphHub, GraphPath, ListResponse, EntityEmbedding, TaskStatus } from './types.ts';
+import { createSseParser } from './sse.ts';
 import type { WhereResponse, WhereView } from './where.ts';
 
 type ApiClientOptions = {
@@ -15,6 +16,21 @@ export type BulkArchiveEntitiesResponse = {
   archived: Array<{ id: string }>;
   failed: Array<{ id: string; code: string; message: string }>;
 };
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  const body = await response.json().catch(() => ({})) as { error?: { message?: string } };
+  return new ApiError(body.error?.message ?? `Request failed: ${response.status}`, response.status);
+}
 
 async function request<T>(
   apiKey: string,
@@ -41,8 +57,7 @@ async function request<T>(
   }
 
   if (!response.ok) {
-    const body = await response.json().catch(() => ({})) as { error?: { message?: string } };
-    throw new Error(body.error?.message ?? `Request failed: ${response.status}`);
+    throw await toApiError(response);
   }
 
   const contentType = response.headers.get('content-type') ?? '';
@@ -181,6 +196,79 @@ export function createApiClient(options: ApiClientOptions) {
       if (params.owner) qs.set('owner', params.owner);
       const query = qs.toString();
       return r<GraphData>(`/api/entities/${entityId}/graph${query ? `?${query}` : ''}`);
+    },
+
+    getGraphHubs(params: { limit?: number; type?: string; visibility?: string; owner?: string } = {}) {
+      const qs = new URLSearchParams();
+      if (params.limit !== undefined) qs.set('limit', String(params.limit));
+      if (params.type) qs.set('type', params.type);
+      if (params.visibility) qs.set('visibility', params.visibility);
+      if (params.owner) qs.set('owner', params.owner);
+      const query = qs.toString();
+      return r<{ hubs: GraphHub[] }>(`/api/graph/hubs${query ? `?${query}` : ''}`);
+    },
+
+    getGraphPath(from: string, to: string, params: { max_depth?: number; relation_types?: string[]; owner?: string } = {}) {
+      const qs = new URLSearchParams({ from, to });
+      if (params.max_depth !== undefined) qs.set('max_depth', String(params.max_depth));
+      if (params.relation_types?.length) qs.set('relation_types', params.relation_types.join(','));
+      if (params.owner) qs.set('owner', params.owner);
+      return r<GraphPath>(`/api/graph/path?${qs}`);
+    },
+
+    listActivity(params: { limit?: number; since?: string; operation?: string } = {}) {
+      const qs = new URLSearchParams();
+      if (params.limit !== undefined) qs.set('limit', String(params.limit));
+      if (params.since) qs.set('since', params.since);
+      if (params.operation) qs.set('operation', params.operation);
+      const query = qs.toString();
+      return r<{ entries: ActivityEntry[] }>(`/api/activity${query ? `?${query}` : ''}`);
+    },
+
+    /**
+     * Reads the live activity stream until the server closes it or `signal`
+     * aborts. Uses `fetch` because `EventSource` cannot send the auth header.
+     */
+    async streamActivity(handlers: {
+      signal: AbortSignal;
+      onOpen?: () => void;
+      onEntry: (entry: ActivityEntry) => void;
+    }): Promise<void> {
+      const response = await fetch('/api/activity/stream', {
+        headers: {
+          Authorization: `Bearer ${options.apiKey}`,
+          Accept: 'text/event-stream',
+        },
+        signal: handlers.signal,
+      });
+      if (response.status === 401) {
+        options.onUnauthorized();
+        throw new ApiError('Unauthorized', 401);
+      }
+      if (!response.ok) throw await toApiError(response);
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!response.body || !contentType.includes('text/event-stream')) {
+        throw new Error(`Unexpected content-type: ${contentType}`);
+      }
+
+      handlers.onOpen?.();
+      const parser = createSseParser(message => {
+        if (message.event !== 'activity') return;
+        let entry: ActivityEntry;
+        try {
+          entry = JSON.parse(message.data) as ActivityEntry;
+        } catch {
+          return; // one malformed event must not end the stream
+        }
+        handlers.onEntry(entry);
+      });
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        parser.push(decoder.decode(value, { stream: true }));
+      }
     },
 
     listEdges(entityId: string, params: { relation?: string; direction?: string } = {}) {

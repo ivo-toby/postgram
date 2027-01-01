@@ -251,6 +251,8 @@ export type AdminApiKeyMetadata = {
   scopes: AdminScope[];
   allowedTypes: AdminEntityType[] | null;
   allowedVisibility: AdminVisibility[];
+  /** Null or absent means the key is not limited by tag. */
+  allowedTags?: string[] | null;
   isActive: boolean;
   createdAt: string;
   lastUsedAt: string | null;
@@ -267,6 +269,7 @@ export type AdminCreateApiKeyInput = {
   scopes?: AdminScope[];
   allowedTypes?: AdminEntityType[] | null;
   allowedVisibility?: AdminVisibility[];
+  allowedTags?: string[] | null;
 };
 
 export type AdminCreateApiKeyResponse = {

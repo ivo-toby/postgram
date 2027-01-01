@@ -14,7 +14,7 @@ function stripFrontmatter(text: string): string {
  * meaningful line (stripping markdown heading markers). Falls back to a short
  * id prefix.
  */
-export function entityTitle(entity: Entity, max = 80): string {
+export function entityTitle(entity: Pick<Entity, 'id' | 'content' | 'metadata'>, max = 80): string {
   const meta = entity.metadata;
   const metaCandidates = ['title', 'name', 'path', 'summary'];
   for (const key of metaCandidates) {

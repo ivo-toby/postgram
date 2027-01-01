@@ -4,10 +4,20 @@ import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type { ApiClient } from '../lib/api.ts';
 import type { Edge, Entity } from '../lib/types.ts';
-import { ENTITY_COLORS } from '../lib/nodeStyles.ts';
+import { ENTITY_COLORS, getNodeColor, getNodeSize } from '../lib/nodeStyles.ts';
 import { entityTitle } from '../lib/entityTitle.ts';
 import EntityDetail from './EntityDetail.tsx';
 import EdgeList from './EdgeList.tsx';
+import ActivityDrawer from './ActivityDrawer.tsx';
+import PathBreadcrumb from './PathBreadcrumb.tsx';
+import KnowledgeGraph3D, { CameraRig, Pulse3D, type Edge3D, type Node3D } from './projector/KnowledgeGraph3D.tsx';
+import type { ActivityFeed } from '../hooks/useActivityStream.ts';
+import { useKnowledgeGraph } from '../hooks/useKnowledgeGraph.ts';
+import { useLiveGraph, type LiveGraphTarget } from '../hooks/useLiveGraph.ts';
+import { usePathTrace } from '../hooks/usePathTrace.ts';
+import { pathHighlightOf } from '../lib/graphPath.ts';
+import { GRAPH_BACKGROUND, PULSE_MS } from '../lib/graphStyle.ts';
+import { readProjectorMode, storeProjectorMode, type ProjectorMode } from '../lib/projectorMode.ts';
 import type {
   KnnEntry,
   ProjectionAlgorithm,
@@ -17,6 +27,7 @@ import type {
 
 type Props = {
   api: ApiClient;
+  activity: ActivityFeed;
   onOpenInGraph: (entityId: string) => void;
   onOpenInSearch?: (entityId: string) => void;
 };
@@ -35,6 +46,9 @@ const EMBEDDING_BATCH = 500;
 const KNN_K = 8;
 const POINT_SIZE = 0.12;
 const POSITION_SCALE = 1.5;
+const LABELLED_HUBS = 12;
+/** Turns the 2D node size in pixels into scene units. */
+const NODE_RADIUS_SCALE = 0.055;
 
 function colourForEntity(entity: Entity, mode: ColourBy): string {
   if (mode === 'type') return ENTITY_COLORS[entity.type] ?? ENTITY_COLORS['default']!;
@@ -65,7 +79,15 @@ function colourForEntity(entity: Entity, mode: ColourBy): string {
   return '#9CA3AF';
 }
 
-export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Props) {
+export default function ProjectorPage({ api, activity, onOpenInGraph, onOpenInSearch }: Props) {
+  const [mode, setMode] = useState<ProjectorMode>(readProjectorMode);
+  const isGraph = mode === 'graph';
+  const graph = useKnowledgeGraph(api, isGraph);
+  const { trace, run: runPathTrace, clear: clearPath } = usePathTrace(api);
+  const [focus, setFocus] = useState<{ id: string } | null>(null);
+  const [pulses, setPulses] = useState<Array<{ id: string; startedAt: number }>>([]);
+  /** Entities that appeared after the initial listing. */
+  const [lateEntities, setLateEntities] = useState<Map<string, Entity>>(new Map());
   const [entities, setEntities] = useState<Map<string, Entity>>(new Map());
   const [positions, setPositions] = useState<Map<string, THREE.Vector3>>(new Map());
   const [knn, setKnn] = useState<Record<string, KnnEntry[]>>({});
@@ -95,6 +117,76 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
     hoveredIdRef.current = hoveredId;
   }, [hoveredId]);
 
+  const { nodes: graphNodes, edges: graphEdges, add: addToGraph, expand: expandInGraph } = graph;
+
+  const findEntity = useCallback(
+    (id: string): Entity | null => lateEntities.get(id) ?? entities.get(id) ?? null,
+    [lateEntities, entities],
+  );
+
+  const putLateEntity = useCallback((entity: Entity) => {
+    setLateEntities((prev) => new Map(prev).set(entity.id, entity));
+  }, []);
+
+  const select = useCallback((id: string) => {
+    setSelectedId(id);
+    if (!findEntity(id)) {
+      api.getEntity(id).then((res) => putLateEntity(res.entity)).catch(console.error);
+    }
+    if (isGraph) expandInGraph(id).catch(console.error);
+  }, [api, findEntity, putLateEntity, isGraph, expandInGraph]);
+
+  /** Selects a node and flies to it; for links outside the scene. */
+  const navigate = useCallback((id: string) => {
+    select(id);
+    setFocus({ id });
+  }, [select]);
+
+  const handlePick = useCallback((id: string, shiftKey: boolean) => {
+    if (isGraph && shiftKey && selectedId && selectedId !== id) {
+      void runPathTrace(selectedId, id).then((path) => {
+        if (path) addToGraph(path.entities, path.edges);
+      });
+      return;
+    }
+    clearPath();
+    select(id);
+  }, [isGraph, selectedId, runPathTrace, addToGraph, clearPath, select]);
+  const handlePickRef = useRef(handlePick);
+  useEffect(() => {
+    handlePickRef.current = handlePick;
+  }, [handlePick]);
+
+  const changeMode = useCallback((next: ProjectorMode) => {
+    storeProjectorMode(next);
+    setMode(next);
+    setHoveredId(null);
+    clearPath();
+  }, [clearPath]);
+
+  const pulse = useCallback((id: string) => {
+    setPulses((prev) => [
+      ...prev.filter((p) => p.id !== id && performance.now() - p.startedAt < PULSE_MS),
+      { id, startedAt: performance.now() },
+    ]);
+  }, []);
+
+  const { has: isInGraph, remove: removeFromGraph, syncEdges: syncGraphEdges, loaded: graphLoaded } = graph;
+  // Once loaded, the 3D graph is not fetched again, so it has to keep up while
+  // the embedding view is shown too.
+  const followGraph = isGraph || graphLoaded;
+  const liveTarget: LiveGraphTarget = useMemo(() => ({
+    // The embedding view cannot place a new entity without projecting again.
+    hasNode: (id) => !followGraph || isInGraph(id),
+    putEntity: (entity) => {
+      putLateEntity(entity);
+      if (followGraph) addToGraph([entity], []);
+    },
+    syncEdges: (id, edges) => { if (followGraph) syncGraphEdges(id, edges); },
+    removeNode: removeFromGraph,
+  }), [followGraph, isInGraph, putLateEntity, addToGraph, syncGraphEdges, removeFromGraph]);
+  useLiveGraph({ activity, api, target: liveTarget, pulse, keepDeleted: false });
+
   // Tap-to-select: we wire the handlers natively at the wrapper (for pointerdown)
   // and at the window level (for pointerup), because OrbitControls calls
   // setPointerCapture on the canvas and React's synthetic onMouseUp on ancestor
@@ -108,6 +200,7 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
 
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0) return; // primary button only
+      if (!(e.target instanceof HTMLCanvasElement)) return; // a panel on top of the scene
       downState = { x: e.clientX, y: e.clientY, time: Date.now() };
     };
 
@@ -123,7 +216,7 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
       // Primary: the currently-hovered point (set by r3f's pointermove).
       const hovered = hoveredIdRef.current;
       if (hovered) {
-        setSelectedId(hovered);
+        handlePickRef.current(hovered, e.shiftKey);
         return;
       }
 
@@ -152,8 +245,12 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
       );
       if (pointHit && typeof pointHit.index === 'number') {
         const rec = pointsRef.current[pointHit.index];
-        if (rec) setSelectedId(rec.id);
+        if (rec) handlePickRef.current(rec.id, e.shiftKey);
+        return;
       }
+      const nodeHit = hits.find((i) => typeof i.instanceId === 'number');
+      const nodeId = (nodeHit?.object.userData['nodeIds'] as string[] | undefined)?.[nodeHit!.instanceId!];
+      if (nodeId) handlePickRef.current(nodeId, e.shiftKey);
     };
 
     const onCancel = () => {
@@ -205,7 +302,7 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
 
   // Fetch embeddings and project whenever algorithm or entity set changes
   useEffect(() => {
-    if (entities.size === 0) return;
+    if (isGraph || entities.size === 0) return;
     let cancelled = false;
 
     async function project() {
@@ -330,18 +427,21 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
     return () => {
       cancelled = true;
     };
-  }, [api, entities, algorithm]);
+  }, [api, entities, algorithm, isGraph]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       // Esc closes the details sidebar first, then clears the selection.
       if (detailsOpen) setDetailsOpen(false);
-      else setSelectedId(null);
+      else {
+        setSelectedId(null);
+        clearPath();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [detailsOpen]);
+  }, [detailsOpen, clearPath]);
 
   // Clearing the selection always closes the details panel too.
   useEffect(() => {
@@ -376,21 +476,62 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
     pointsRef.current = points;
   }, [points]);
 
-  const selectedEntity = selectedId ? entities.get(selectedId) ?? null : null;
-  const hoveredEntity = hoveredId ? entities.get(hoveredId) ?? null : null;
+  const nodes3d: Node3D[] = useMemo(() => {
+    const degrees = new Map<string, number>();
+    for (const { source_id, target_id } of graphEdges.values()) {
+      degrees.set(source_id, (degrees.get(source_id) ?? 0) + 1);
+      degrees.set(target_id, (degrees.get(target_id) ?? 0) + 1);
+    }
+    // The server also counts edges that are not loaded.
+    for (const hub of graph.hubs) degrees.set(hub.id, Math.max(hub.degree, degrees.get(hub.id) ?? 0));
+
+    const out: Node3D[] = [];
+    graph.positions.forEach((position, id) => {
+      const node = graphNodes.get(id);
+      if (!node) return;
+      const entity = findEntity(id);
+      out.push({
+        id,
+        title: entityTitle(entity ?? node, 48),
+        color: entity ? colourForEntity(entity, colourBy) : getNodeColor(node.type),
+        radius: getNodeSize(node.type, degrees.get(id) ?? 0) * NODE_RADIUS_SCALE,
+        position,
+      });
+    });
+    return out;
+  }, [graph.positions, graph.hubs, graphNodes, graphEdges, findEntity, colourBy]);
+
+  const edges3d: Edge3D[] = useMemo(
+    () => [...graphEdges.values()].map((e) => ({ id: e.id, source: e.source_id, target: e.target_id })),
+    [graphEdges],
+  );
+  const labelledHubs = useMemo(() => graph.hubs.slice(0, LABELLED_HUBS).map((hub) => hub.id), [graph.hubs]);
+  const pathHighlight = useMemo(
+    () => (trace.status === 'found' ? pathHighlightOf(trace.path) : null),
+    [trace],
+  );
+  const radii = useMemo(() => new Map(nodes3d.map((node) => [node.id, node.radius])), [nodes3d]);
+
+  const shownPositions = isGraph ? graph.positions : positions;
+  const selectedEntity = selectedId ? findEntity(selectedId) : null;
+  const hoveredEntity = hoveredId ? findEntity(hoveredId) : null;
   const selectedNeighbours = selectedId ? knn[selectedId] ?? [] : [];
 
   return (
     <div className="flex flex-col h-full bg-gray-950 overflow-hidden">
       <ProjectorToolbar
+        mode={mode}
+        onModeChange={changeMode}
         algorithm={algorithm}
         onAlgorithmChange={setAlgorithm}
         colourBy={colourBy}
         onColourByChange={setColourBy}
-        loading={loading}
-        loadingStage={loadingStage}
-        error={error}
-        pointCount={points.length}
+        loading={isGraph ? graph.loading : loading}
+        loadingStage={isGraph ? 'Loading edges…' : loadingStage}
+        error={isGraph ? graph.error : error}
+        summary={isGraph
+          ? `${nodes3d.length} nodes, ${edges3d.length} edges${graph.complete ? '' : ` around the top ${graph.hubs.length} hubs`}`
+          : `${points.length} points`}
       />
 
       {selectedId && selectedEntity && (
@@ -398,8 +539,14 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
           entity={selectedEntity}
           detailsOpen={detailsOpen}
           onToggleDetails={() => setDetailsOpen((v) => !v)}
-          onClose={() => setSelectedId(null)}
+          onClose={() => { setSelectedId(null); clearPath(); }}
         />
+      )}
+
+      {isGraph && trace.status !== 'idle' && (
+        <div className="shrink-0 border-b border-gray-800 bg-gray-900 px-3 py-2">
+          <PathBreadcrumb trace={trace} selectedId={selectedId} onSelect={navigate} onClear={clearPath} />
+        </div>
       )}
 
       <div className="flex-1 min-h-0 flex flex-row overflow-hidden relative">
@@ -417,6 +564,7 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
           className="flex-1 min-w-0 min-h-0 relative"
         >
           <Canvas
+            key={mode}
             camera={{ position: [0, 0, 25], fov: 55 }}
             onCreated={({ raycaster }) => {
               // Default threshold is 1. We want a forgiving hit-radius so hover
@@ -424,24 +572,45 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
               raycaster.params.Points = { threshold: 0.5 };
             }}
           >
-            <color attach="background" args={['#030712']} />
+            <color attach="background" args={[GRAPH_BACKGROUND]} />
             <ambientLight intensity={0.8} />
             <RaycasterTuner />
             <SceneBridge apiRef={sceneApiRef} />
-            <PointCloud
-              points={points}
-              selectedId={selectedId}
-              hoveredId={hoveredId}
-              onHover={setHoveredId}
-            />
-            {selectedId && selectedNeighbours.length > 0 && (
+            {isGraph ? (
+              <>
+                <KnowledgeGraph3D
+                  nodes={nodes3d}
+                  edges={edges3d}
+                  hubIds={labelledHubs}
+                  selectedId={selectedId}
+                  hoveredId={hoveredId}
+                  path={pathHighlight}
+                  onHover={setHoveredId}
+                />
+              </>
+            ) : (
+              <PointCloud
+                points={points}
+                selectedId={selectedId}
+                hoveredId={hoveredId}
+                onHover={setHoveredId}
+              />
+            )}
+            <CameraRig key={isGraph ? mode : algorithm} focus={focus} positions={shownPositions} />
+            {pulses.map(({ id, startedAt }) => {
+              const position = shownPositions.get(id);
+              return position && (
+                <Pulse3D key={`${id}:${startedAt}`} position={position} radius={radii.get(id) ?? 0.2} startedAt={startedAt} />
+              );
+            })}
+            {!isGraph && selectedId && selectedNeighbours.length > 0 && (
               <KnnLines
                 from={selectedId}
                 to={selectedNeighbours}
                 positions={positions}
               />
             )}
-            {selectedId && positions.get(selectedId) && (
+            {!isGraph && selectedId && positions.get(selectedId) && (
               <HighlightRing position={positions.get(selectedId)!} />
             )}
             <OrbitControls
@@ -456,6 +625,19 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
           )}
 
           <Legend colourBy={colourBy} />
+          <ActivityDrawer
+            feed={activity}
+            getLabel={(id) => {
+              const known = findEntity(id) ?? graphNodes.get(id);
+              return known ? entityTitle(known, 60) : null;
+            }}
+            onOpenEntity={(id) => { clearPath(); navigate(id); }}
+          />
+          {isGraph && selectedId && trace.status === 'idle' && (
+            <p className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-xs text-gray-400">
+              Shift-click another node to trace the shortest path to it.
+            </p>
+          )}
         </div>
 
         {selectedId && detailsOpen && (
@@ -464,11 +646,11 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
               api={api}
               entity={selectedEntity}
               entityId={selectedId}
-              position={positions.get(selectedId) ?? null}
+              position={isGraph ? null : positions.get(selectedId) ?? null}
               neighbours={selectedNeighbours}
               entities={entities}
               onClose={() => setDetailsOpen(false)}
-              onNavigate={(id) => setSelectedId(id)}
+              onNavigate={(id) => { clearPath(); navigate(id); }}
               onOpenInGraph={() => onOpenInGraph(selectedId)}
               onOpenInSearch={
                 onOpenInSearch ? () => onOpenInSearch(selectedId) : undefined
@@ -479,6 +661,7 @@ export default function ProjectorPage({ api, onOpenInGraph, onOpenInSearch }: Pr
                   next.set(updated.id, updated);
                   return next;
                 });
+                putLateEntity(updated);
               }}
             />
           </aside>
@@ -812,6 +995,8 @@ function Legend({ colourBy }: { colourBy: ColourBy }) {
 }
 
 type ToolbarProps = {
+  mode: ProjectorMode;
+  onModeChange: (mode: ProjectorMode) => void;
   algorithm: ProjectionAlgorithm;
   onAlgorithmChange: (a: ProjectionAlgorithm) => void;
   colourBy: ColourBy;
@@ -819,10 +1004,12 @@ type ToolbarProps = {
   loading: boolean;
   loadingStage: string;
   error: string | null;
-  pointCount: number;
+  summary: string;
 };
 
 function ProjectorToolbar({
+  mode,
+  onModeChange,
   algorithm,
   onAlgorithmChange,
   colourBy,
@@ -830,12 +1017,25 @@ function ProjectorToolbar({
   loading,
   loadingStage,
   error,
-  pointCount,
+  summary,
 }: ToolbarProps) {
   return (
     <div className="shrink-0 border-b border-gray-800 bg-gray-900">
       <div className="max-w-6xl mx-auto w-full px-3 sm:px-6 py-3 flex flex-wrap items-center gap-3 text-xs">
-        <label className="flex items-center gap-2 text-gray-300">
+        <div role="group" aria-label="View" className="flex rounded-md border border-gray-700 overflow-hidden">
+          {([['embedding', 'Embedding space'], ['graph', '3D knowledge graph']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              aria-pressed={mode === id}
+              className={`px-3 py-1.5 ${mode === id ? 'bg-blue-600 text-white' : 'text-gray-300 hover:bg-gray-800'}`}
+              onClick={() => onModeChange(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {mode === 'embedding' && <label className="flex items-center gap-2 text-gray-300">
           <span className="text-gray-500 uppercase tracking-wide text-[10px]">Algorithm</span>
           <div className="flex rounded-md border border-gray-700 overflow-hidden">
             <button
@@ -851,7 +1051,7 @@ function ProjectorToolbar({
               PCA
             </button>
           </div>
-        </label>
+        </label>}
 
         <label className="flex items-center gap-2 text-gray-300">
           <span className="text-gray-500 uppercase tracking-wide text-[10px]">Colour by</span>
@@ -876,7 +1076,7 @@ function ProjectorToolbar({
           ) : error ? (
             <span className="text-red-400">{error}</span>
           ) : (
-            <span>{pointCount} points</span>
+            <span>{summary}</span>
           )}
         </div>
       </div>

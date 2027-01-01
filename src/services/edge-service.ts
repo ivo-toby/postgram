@@ -252,7 +252,12 @@ export function deleteEdge(
       await appendAuditEntry(pool, {
         apiKeyId: auth.apiKeyId,
         operation: 'edge.delete',
-        details: { edgeId }
+        entityId: existing.source_id,
+        details: {
+          edgeId,
+          targetId: existing.target_id,
+          relation: existing.relation
+        }
       });
 
       return { id: edgeId, deleted: true as const };

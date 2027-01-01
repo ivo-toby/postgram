@@ -297,4 +297,67 @@ describe('createApiClient.getWhere', () => {
     expect(url).toBe('/api/where?view=actions');
     expect(url).not.toContain('include_ended');
   });
+
+  function jsonResponse(body: unknown) {
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  it('builds hub, path and activity queries', async () => {
+    const mockFetch = vi.mocked(fetch);
+    mockFetch.mockImplementation(() => Promise.resolve(jsonResponse({})));
+    const client = createApiClient({ apiKey: 'k', onUnauthorized: vi.fn() });
+
+    await client.getGraphHubs({ limit: 15, type: 'person' });
+    await client.getGraphPath('a', 'b', { max_depth: 4, relation_types: ['involves', 'part_of'] });
+    await client.listActivity({ limit: 20, operation: 'store' });
+
+    expect(mockFetch.mock.calls.map(call => call[0])).toEqual([
+      '/api/graph/hubs?limit=15&type=person',
+      '/api/graph/path?from=a&to=b&max_depth=4&relation_types=involves%2Cpart_of',
+      '/api/activity?limit=20&operation=store',
+    ]);
+  });
+
+  it('streams activity with the auth header and skips other or malformed events', async () => {
+    const entry = { id: '1', operation: 'store', entity_id: 'e1', entity_type: 'memory', client_name: 'claude-code', details: {}, timestamp: '2026-12-31T10:00:00.000Z' };
+    const raw = `event: connected\ndata: {}\n\n: ping\n\nevent: activity\ndata: {oops\n\nevent: activity\ndata: ${JSON.stringify(entry)}\n\n`;
+    const bytes = new TextEncoder().encode(raw);
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, 90));
+        controller.enqueue(bytes.slice(90));
+        controller.close();
+      },
+    });
+    const mockFetch = vi.mocked(fetch);
+    mockFetch.mockResolvedValueOnce(
+      new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+    );
+    const client = createApiClient({ apiKey: 'k', onUnauthorized: vi.fn() });
+    const onOpen = vi.fn();
+    const onEntry = vi.fn();
+
+    await client.streamActivity({ signal: new AbortController().signal, onOpen, onEntry });
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/api/activity/stream',
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer k' }) as unknown })
+    );
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onEntry.mock.calls).toEqual([[entry]]);
+  });
+
+  it('logs out when the activity stream is unauthorized', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('{}', { status: 401 }));
+    const onUnauthorized = vi.fn();
+    const client = createApiClient({ apiKey: 'k', onUnauthorized });
+
+    await expect(
+      client.streamActivity({ signal: new AbortController().signal, onEntry: vi.fn() })
+    ).rejects.toThrow('Unauthorized');
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
 });

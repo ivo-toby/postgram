@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "spec": "specs/image-memories.md",
+  "baseSha256": null,
+  "changes": [
+    {
+      "operation": "add",
+      "id": "img-01",
+      "text": "Migration 019_image_entities.sql restates the entities type CHECK to include 'image', creates image_embeddings (entity_id uuid PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE, embedding vector(3072) NOT NULL, provider text NOT NULL, model text NOT NULL, dimensions integer NOT NULL, embedded_at timestamptz NOT NULL DEFAULT now()) and a partial index on (entities.metadata #>> '{image,sha256}') for image rows; EntityType gains 'image' and every auth- or transport-facing entity-type enum accepts it, while the extraction-scoped type lists (TARGET_TYPES, EXTRACTION_AUTO_CREATE_TYPES, EXTRACTION_AUTO_CREATE_MIN_CONFIDENCE_BY_TYPE) stay unchanged."
+    },
+    {
+      "operation": "add",
+      "id": "img-02",
+      "text": "storeImage validates before any write, in this order: base64 decoding with malformed, empty and above-IMAGE_MAX_BYTES input rejected as VALIDATION; the declared content type must be image/jpeg, image/png or image/heic with image/heif normalized to image/heic; the leading magic bytes must match that family; a sharp metadata read plus a full decode must succeed. Only then does it write the original upload bytes to storage and insert an entity with type 'image', content NULL, enrichment_status 'pending' and a server-owned metadata.image block {contentType,sizeBytes,sha256,width,height,originalName?}, deleting the written file if the insert fails."
+    },
+    {
+      "operation": "add",
+      "id": "img-03",
+      "text": "ImageStorage offers put, get and delete over the key '<entityId>/original.<ext>' whose extension is derived from the sniffed content type, rejects keys containing '..', and ships one fs backend rooted at IMAGE_STORAGE_DIR (created 0700); the shared archiveEntityForDelete helper deletes the bytes of an archived image entity, best effort and logged, so soft delete and bulk archive behave identically."
+    },
+    {
+      "operation": "add",
+      "id": "img-04",
+      "text": "The enrichment worker claims rows whose content is not null OR whose type is 'image'; for an image row it reads the stored bytes, embeds them through the image provider, replaces the row in image_embeddings (delete then insert with provider, model and dimensions) and sets enrichment_status 'completed', while a failure sets 'failed' and increments enrichment_attempts inside the existing three-attempt, five-minute retry budget; image rows never enter chunkText or extraction, and getQueueStatus uses the same content-or-image predicate so image work is reported."
+    },
+    {
+      "operation": "add",
+      "id": "img-05",
+      "text": "A configurable image-embedding provider slot with one 'google' backend implements embedImage(bytes, contentType) and embedQuery(text) against models/{model}:embedContent, normalizes every image exactly once inside the adapter (EXIF rotate, resize to IMAGE_INPUT_SIZE with fit inside and no enlargement, sRGB, jpeg quality 85) and asserts that the returned vector length equals IMAGE_EMBEDDING_DIMENSIONS; config.ts gains IMAGE_STORAGE_DIR (./data/images), IMAGE_MAX_BYTES (4194304), IMAGE_INPUT_SIZE (1024), IMAGE_RESTORE_MAX_BYTES (2147483648), IMAGE_EMBEDDING_PROVIDER (google), IMAGE_EMBEDDING_MODEL (gemini-embedding-2), IMAGE_EMBEDDING_DIMENSIONS (3072), IMAGE_EMBEDDING_BASE_URL (https://generativelanguage.googleapis.com/v1beta), IMAGE_EMBEDDING_API_KEY and IMAGE_EMBEDDING_TIMEOUT_MS (30000)."
+    },
+    {
+      "operation": "add",
+      "id": "img-05a",
+      "text": "Re-embedding images reuses the existing reembed maintenance operation: buildReembedSelection selects content-bearing or image rows, the admin maintenance scope accepts the type 'image', and after migration 019 has been applied a dimension change ships as a new migration because an applied migration file is immutable."
+    },
+    {
+      "operation": "add",
+      "id": "img-06",
+      "text": "searchImages requires read scope and exactly one of a text query or a query image, resolves the query image content type from a supplied image_content_type or by magic-byte sniffing (VALIDATION for an unrecognized buffer or a supplied/sniffed contradiction, image_undecodable for a decode failure), searches image_embeddings rows whose dimensions equal the configured value with the same visibility, owner, type, tag and archived filters and the same cosine threshold as text search, and returns entity metadata with similarity and score, adding a base64 bytes field only when includeBytes is true; general search merges image hits when the filter allows images, scoring them 1/(60+rank) times the same 30-day recency factor and ordering merged results by score descending then entity id ascending."
+    },
+    {
+      "operation": "add",
+      "id": "img-07",
+      "text": "REST gains POST /api/images, POST /api/images/search and GET /api/images/:id/bytes, MCP gains store_image and image_search, and search gains include_bytes in both transports; the bytes route derives the file key from the entity id and the server-owned content type only (404 when the type is unmapped or the file is missing) and sends the stored Content-Type, Content-Length, Cache-Control private, max-age=3600 and an inline Content-Disposition, and MCP compact search output keeps the per-result image block."
+    },
+    {
+      "operation": "add",
+      "id": "img-08",
+      "text": "A backup archive copies the image storage tree to payload/images, adds the manifest contents entry {path:'images',type:'image_files',fileCount,totalBytes} and the tar argument 'images'; restore extracts images only when the archive contains it, validates every member path (no absolute path, no '..'), refuses a tree larger than IMAGE_RESTORE_MAX_BYTES with VALIDATION before extracting anything, and copies it into IMAGE_STORAGE_DIR failing on an existing file instead of overwriting; image_embeddings joins ADMIN_BACKUP_DATA_TABLES and the staging TRUNCATE list while the required-table completeness check keeps the pre-change tables, so an archive created before migration 019 still validates and reports image_embeddings as an optional missing table."
+    },
+    {
+      "operation": "add",
+      "id": "img-09",
+      "text": "docker-compose.yml declares a postgram_images volume mounted at /var/lib/postgram/images and passes every new IMAGE_* value through, the Dockerfile creates that directory owned by node and sets IMAGE_STORAGE_DIR, .env.example and the README environment tables list every new value with its default, the README REST and MCP sections list the new endpoints and tools plus the image re-embed and backup notes, and sharp is the only new runtime dependency."
+    },
+    {
+      "operation": "add",
+      "id": "img-10",
+      "text": "Image upload requires the write scope and image search and byte download require the read scope, every image read or write runs checkTypeAccess(auth, 'image'), and a key whose allowedTypes excludes image is refused with FORBIDDEN, including image hits in general search results; no new API-key scope is added."
+    },
+    {
+      "operation": "add",
+      "id": "img-11",
+      "text": "updateEntity on an image entity rejects a content field with VALIDATION, leaves enrichment_status unchanged across tag, status, visibility, owner, source and metadata edits, and strips a client-supplied metadata.image key before the merge, while non-image entities keep today's behaviour."
+    },
+    {
+      "operation": "add",
+      "id": "img-12",
+      "text": "createApp builds one image storage instance and one image-embedding provider per process and passes them to the enrichment worker, the REST routes, the MCP server and the admin backup routes; startServer creates the storage root, fails fast when the provider is misconfigured, and refuses to start when IMAGE_EMBEDDING_DIMENSIONS differs from the dimension pinned in migration 019."
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "image-search",
+  "brief": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-search/brief.md",
+  "context": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-search/context.json",
+  "checks": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-search/checks.json",
+  "implementationFiles": [
+    "src/services/image-search-service.ts",
+    "src/services/search-service.ts"
+  ],
+  "sliceTests": [
+    "tests/unit/image-search.test.ts"
+  ],
+  "protect": [
+    "src/services/owner-filter.ts",
+    "src/auth/key-service.ts",
+    "src/services/embedding-service.ts",
+    "tests/unit/search-scoring.test.ts",
+    "tests/integration/search-service.test.ts"
+  ],
+  "interfaces": [
+    "src/services/search-service.ts",
+    "src/services/owner-filter.ts",
+    "src/services/embedding-service.ts",
+    "src/auth/key-service.ts"
+  ],
+  "dependsOn": [
+    "image-schema",
+    "image-upload",
+    "image-enrich"
+  ],
+  "budget": {
+    "maxImplementationFiles": null,
+    "maxSliceTestFiles": null,
+    "maxCompiledContextBytes": null
+  },
+  "openDecisions": [],
+  "testReview": {
+    "schemaVersion": 1,
+    "workflow": "slice-tests",
+    "criteria": [
+      {
+        "id": "image-search-tests",
+        "requirementIds": [
+          "img-06"
+        ],
+        "question": "Does the test pin the image lane score formula (1/(60+rank) times the 30-day recency factor), the deterministic merge order (score descending, then entity id ascending, truncated to the limit), the isolation of the image lane when the request asks for type image, the exclusion of sub-threshold and disallowed-type hits, and the query-image type resolution by supplied type, by sniffing, and by contradiction?",
+        "interfaces": [
+          "src/services/search-service.ts",
+          "src/services/owner-filter.ts",
+          "src/services/embedding-service.ts",
+          "src/auth/key-service.ts"
+        ],
+        "testPaths": [
+          "tests/unit/image-search.test.ts"
+        ]
+      }
+    ]
+  }
+}

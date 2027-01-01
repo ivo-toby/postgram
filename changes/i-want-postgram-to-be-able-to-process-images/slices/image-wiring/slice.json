@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "image-wiring",
+  "brief": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-wiring/brief.md",
+  "context": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-wiring/context.json",
+  "checks": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-wiring/checks.json",
+  "implementationFiles": [
+    "src/index.ts",
+    "src/transport/admin-backups.ts"
+  ],
+  "sliceTests": [
+    "tests/unit/image-wiring.test.ts"
+  ],
+  "protect": [
+    "src/auth/key-service.ts",
+    "src/util/errors.ts",
+    "tests/integration/startup-bootstrap.test.ts",
+    "tests/contract/admin-backups-api.test.ts"
+  ],
+  "interfaces": [
+    "src/index.ts",
+    "src/transport/admin-backups.ts"
+  ],
+  "dependsOn": [
+    "image-upload",
+    "image-enrich",
+    "image-backup",
+    "image-api"
+  ],
+  "budget": {
+    "maxImplementationFiles": null,
+    "maxSliceTestFiles": null,
+    "maxCompiledContextBytes": null
+  },
+  "openDecisions": [],
+  "testReview": {
+    "schemaVersion": 1,
+    "workflow": "slice-tests",
+    "criteria": [
+      {
+        "id": "image-wiring-tests",
+        "requirementIds": [
+          "img-12"
+        ],
+        "question": "Does the test prove that a missing or empty image API key is refused with a message naming IMAGE_EMBEDDING_API_KEY, that a present key is returned, and that only the pinned embedding dimension is accepted?",
+        "interfaces": [
+          "src/index.ts",
+          "src/transport/admin-backups.ts"
+        ],
+        "testPaths": [
+          "tests/unit/image-wiring.test.ts"
+        ]
+      }
+    ]
+  }
+}

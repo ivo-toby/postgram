@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "facts": [
+    "This slice changes packaging and documentation only: docker-compose.yml, Dockerfile, .env.example and README.md. Do not touch src/, tests other than the one slice test, or any other slice's files.",
+    "The project rule in AGENTS.md: whenever a runtime configuration value is added, the Docker setup is updated in the same change — docker-compose.yml, .env.example, Dockerfile defaults, deployment docs and the README tables.",
+    "The ten image keys and their defaults are fixed by src/config.ts (slice image-schema): IMAGE_STORAGE_DIR=./data/images, IMAGE_MAX_BYTES=4194304, IMAGE_INPUT_SIZE=1024, IMAGE_RESTORE_MAX_BYTES=2147483648, IMAGE_EMBEDDING_PROVIDER=google, IMAGE_EMBEDDING_MODEL=gemini-embedding-2, IMAGE_EMBEDDING_DIMENSIONS=3072, IMAGE_EMBEDDING_BASE_URL=https://generativelanguage.googleapis.com/v1beta, IMAGE_EMBEDDING_API_KEY (no default, required at startup when the provider is google) and IMAGE_EMBEDDING_TIMEOUT_MS=30000.",
+    "The container image directory is /var/lib/postgram/images, owned by the node user (the Dockerfile already runs as USER node). The compose volume is named postgram_images and is declared in the top-level volumes block next to pgdata and postgram_secrets.",
+    "Compose keeps the container listen port at 3100 and passes values as ${NAME:-default}. Follow the existing style of the mcp-server environment block exactly, including the short comment lines that introduce a group.",
+    "The README already has an `### Embeddings` environment table, a `### Backup` CLI section, a `## Environment Variables` section, a `## REST API Overview` section with `### Entity endpoints` and `### Search`, and a `## MCP Overview` section with an `Exposed tools` list. Add the image material there instead of creating a parallel document.",
+    "The model id gemini-embedding-2 and its 3072 dimensions are provisional: they come from the operator decision in the change proposal and were not verified against https://ai.google.dev/api/embeddings while preparing this change. The .env.example comment and the README row must say so, and must say that a dimension change needs a new database migration.",
+    "The README privacy test tests/unit/distributable-content.test.ts rejects personal prose and private paths in README.md; keep the new text generic and do not name personal machines.",
+    "The slice check runs `node changes/i-want-postgram-to-be-able-to-process-images/slice-check.mjs <files>`: Vitest on the listed test file, ESLint with --max-warnings=0 on the listed source files, and `tsc --noEmit -p tsconfig.json` for the whole project with errors inside the protected feature tests ignored. Call the run_checks tool before you finish and fix every ESLint and tsc error it reports. Do not create probe or helper scripts to run checks; use run_checks."
+  ],
+  "resources": [
+    {
+      "path": "docker-compose.yml",
+      "startLine": 34,
+      "endLine": 110,
+      "purpose": "The mcp-server service: its environment block, its volumes list, and the top-level volumes declaration the image volume joins."
+    },
+    {
+      "path": "Dockerfile",
+      "startLine": 1,
+      "endLine": 29,
+      "purpose": "The runtime stage: where the image directory is created and IMAGE_STORAGE_DIR is set, before USER node."
+    },
+    {
+      "path": ".env.example",
+      "startLine": 45,
+      "endLine": 100,
+      "purpose": "The commented Embeddings block whose style the new image block follows."
+    },
+    {
+      "path": "README.md",
+      "startLine": 693,
+      "endLine": 712,
+      "purpose": "The `### Embeddings` environment table, the format the new image table copies."
+    },
+    {
+      "path": "README.md",
+      "startLine": 838,
+      "endLine": 845,
+      "purpose": "The `### Backup` section where the image storage note belongs."
+    },
+    {
+      "path": "README.md",
+      "startLine": 897,
+      "endLine": 918,
+      "purpose": "The REST API Overview sections where the three endpoints are listed."
+    },
+    {
+      "path": "README.md",
+      "startLine": 976,
+      "endLine": 1010,
+      "purpose": "The MCP Overview tool list where store_image and image_search are added."
+    },
+    {
+      "path": "tests/unit/distributable-content.test.ts",
+      "startLine": 1,
+      "endLine": 55,
+      "purpose": "Existing repository-content assertions in a unit test: the style the packaging test copies, and the privacy rules the README must satisfy."
+    }
+  ]
+}

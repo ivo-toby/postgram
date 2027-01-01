@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "facts": [
+    "Repository conventions: TypeScript on Node 22, tsconfig strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes + verbatimModuleSyntax with module/moduleResolution NodeNext, so EVERY relative import ends in .js (for example `import type { Entity } from '../types/entities.js'`). A missing .js is TS2835.",
+    "ESLint runs typescript-eslint recommendedTypeChecked on src/**/*.ts and tests/**/*.ts with consistent-type-imports, no-floating-promises and require-await. That includes no-unsafe-assignment, no-unsafe-member-access, no-unsafe-call and no-unsafe-return: a pg query result has rows of type any unless you pass a row type (`pool.query<Row>(sql, params)`), and a caught error or a JSON value is unknown until narrowed with typeof.",
+    "`exactOptionalPropertyTypes` means `key?: T` does not accept `T | undefined`; add a key only when its value is defined (`...(v !== undefined ? { key: v } : {})`). Do not cast to work around it.",
+    "neverthrow is ^8.2.0. A service returns ServiceResult<T> (a ResultAsync<T, AppError> from ../types/common.js) built as `ResultAsync.fromPromise((async () => { ... })(), (error) => toAppError(error, 'message'))`; inside that block throw an AppError to fail. Copy the private toAppError helper from src/services/entity-service.ts. In tests, await a ServiceResult before unwrapping: `(await fn(...))._unsafeUnwrap()` / `.isErr()`.",
+    "sharp is the one new runtime dependency of this change and is installed outside the slices (a dependency change is not eligible for the worker runtime). Import it as `import sharp from 'sharp'`. If `sharp` does not resolve, stop and report instead of writing a fallback decoder.",
+    "sharp decodes JPEG, PNG and (where libvips has libheif) HEIC. Do not assume HEIC decodes: an undecodable HEIC upload must fail closed with a VALIDATION AppError whose message is exactly 'image_undecodable'.",
+    "storeEntity in entity-service.ts is the pattern for the new insert: build the row in one INSERT ... RETURNING *, wrap in ResultAsync, then appendAuditEntry. The new image insert must reuse requireScope(auth, 'write'), checkTypeAccess(auth, 'image') and checkVisibilityAccess(auth, visibility ?? 'shared').",
+    "ACCEPTED FORMATS AND LIMITS (settled by this change, do not re-derive): declared content types image/jpeg, image/png and image/heic, where image/heif is accepted as an alias of image/heic; upload limit IMAGE_MAX_BYTES, passed in by the caller, never read from process.env in this module.",
+    "MAGIC BYTES (settled): JPEG starts FF D8 FF; PNG starts 89 50 4E 47 0D 0A 1A 0A; HEIC/HEIF has 'ftyp' at bytes 4..8 and a major brand in {heic, heix, hevc, hevx, heim, heis, heif, mif1, msf1}.",
+    "STORAGE LAYOUT (settled): key '<entityId>/original.<ext>' with ext jpg|png|heic derived from the sniffed content type only. The root directory is created with mode 0700. Writes go to a temporary file in the same directory, are fsynced, then renamed. A key containing '..' is rejected with VALIDATION. Deleting a key that does not exist is not an error; reading one is NOT_FOUND.",
+    "image_embeddings and its columns already exist (slice image-schema). EntityType already includes 'image'. Do not touch the migration, config.ts or any transport file.",
+    "The protected files listed in the slice brief must not be edited, including tests/integration/entity-service.test.ts, which already pins today's updateEntity, softDeleteEntity and bulkArchiveEntities behaviour for non-image entities. Do not edit files of other slices. Do not delete files.",
+    "The slice check runs `node changes/i-want-postgram-to-be-able-to-process-images/slice-check.mjs <files>`: Vitest on the listed test file, ESLint with --max-warnings=0 on the listed source files, and `tsc --noEmit -p tsconfig.json` for the whole project with errors inside the protected feature tests ignored. Call the run_checks tool before you finish and fix every ESLint and tsc error it reports. Do not create probe or helper scripts to run checks; use run_checks."
+  ],
+  "resources": [
+    {
+      "path": "src/services/entity-service.ts",
+      "startLine": 88,
+      "endLine": 190,
+      "purpose": "toAppError, mapEntity, fetchEntityRow and the shared archiveEntityForDelete helper that must gain the image byte deletion."
+    },
+    {
+      "path": "src/services/entity-service.ts",
+      "startLine": 191,
+      "endLine": 278,
+      "purpose": "storeEntity: the INSERT ... RETURNING *, scope/type/visibility checks and audit entry the new image insert mirrors."
+    },
+    {
+      "path": "src/services/entity-service.ts",
+      "startLine": 308,
+      "endLine": 400,
+      "purpose": "updateEntity: the content, enrichment_status and metadata merge rules that need the image guard."
+    },
+    {
+      "path": "src/services/entity-service.ts",
+      "startLine": 433,
+      "endLine": 505,
+      "purpose": "softDeleteEntity and bulkArchiveEntities: both call archiveEntityForDelete and must forward the storage instance."
+    },
+    {
+      "path": "src/auth/key-service.ts",
+      "startLine": 113,
+      "endLine": 145,
+      "purpose": "requireScope, checkTypeAccess and checkVisibilityAccess used by storeImage and by entity deletion."
+    },
+    {
+      "path": "src/types/common.ts",
+      "startLine": 1,
+      "endLine": 8,
+      "purpose": "ServiceResult<T> definition."
+    },
+    {
+      "path": "src/util/errors.ts",
+      "startLine": 1,
+      "endLine": 28,
+      "purpose": "ErrorCode values (VALIDATION, NOT_FOUND, FORBIDDEN, INTERNAL) and the AppError constructor."
+    },
+    {
+      "path": "src/types/entities.ts",
+      "startLine": 1,
+      "endLine": 40,
+      "purpose": "EntityType (now including 'image'), Visibility and the Entity shape returned by recallEntity."
+    },
+    {
+      "path": "tests/integration/entity-service.test.ts",
+      "startLine": 1,
+      "endLine": 38,
+      "purpose": "Existing regression coverage for the entity service, and the auth-context style used in tests."
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "facts": [
+    "Repository conventions: TypeScript on Node 22, tsconfig strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes + verbatimModuleSyntax with module/moduleResolution NodeNext, so EVERY relative import ends in .js. A missing .js is TS2835.",
+    "ESLint runs typescript-eslint recommendedTypeChecked with consistent-type-imports, no-floating-promises and require-await, plus no-unsafe-assignment/member-access/call/return. Hono's `c.req.json()` is `any`: validate through the existing parseJsonBody(schema, value) helper instead of reading fields directly.",
+    "`exactOptionalPropertyTypes`: `key?: T` does not accept `T | undefined`; add optional keys conditionally (`...(v !== undefined ? { key: v } : {})`).",
+    "The REST layer maps a thrown AppError through the app's onError: VALIDATION → 400, UNAUTHORIZED → 401, FORBIDDEN → 403, NOT_FOUND → 404, CONFLICT → 409, everything else → 500. parseJsonBody turns a zod failure into VALIDATION via toValidationError.",
+    "Every REST route under /api/* already runs createAuthMiddleware, so `c.get('auth')` is an AuthContext. MCP authenticates its own bearer token in registerMcpRoutes. Neither needs new wiring for auth.",
+    "RESPONSE SHAPES (settled): upload returns 200 with `{ entity }` where the entity's `metadata.image` block carries contentType, sizeBytes, sha256, width, height and optional originalName; image search returns `{ results: [ { entity, chunk_content: '', similarity, score, image } ] }`; MCP `store_image` mirrors the existing `store` tool envelope; MCP `image_search` mirrors the existing `search` envelope with `image` on each result.",
+    "BYTES ROUTE (settled, security relevant): the file key is `imageFileKey(entity.id, contentType)` where contentType is read from the stored, server-owned `metadata.image.contentType` of the row returned by recallEntity. Never take a path, key or content type from the request. Unmapped content type or a missing file is NOT_FOUND. Headers: the stored Content-Type, Content-Length, `Cache-Control: private, max-age=3600`, `Content-Disposition: inline; filename=\"<originalName or id>\"`.",
+    "Scopes (settled): POST /api/images and MCP store_image need the write scope (storeImage enforces it), POST /api/images/search, GET /api/images/:id/bytes, MCP image_search and MCP search need read. Every image touch keeps checkTypeAccess(auth, 'image'); a key whose allowedTypes excludes image gets FORBIDDEN. No new scope is added.",
+    "MCP COMPACT OUTPUT: compactSearchResponse rebuilds each result field by field, so it currently drops any extra property. It must keep the `image` block (including `bytes` when the caller asked for it); types in src/util/search-output.ts must gain the matching optional field.",
+    "createApp receives plain values and instances (no process.env reads in transports). startServer, which builds the real storage and provider, and src/transport/admin-backups.ts belong to the next slice, image-wiring; do not change them here.",
+    "The protected files listed in the slice brief must not be edited, including tests/contract/rest-api.test.ts, tests/contract/mcp-tools.test.ts and tests/unit/search-output.test.ts. Do not edit files of other slices (services, migration, config). Do not delete files.",
+    "The slice check runs `node changes/i-want-postgram-to-be-able-to-process-images/slice-check.mjs <files>`: Vitest on the listed test file, ESLint with --max-warnings=0 on the listed source files, and `tsc --noEmit -p tsconfig.json` for the whole project with errors inside the protected feature tests ignored. Call the run_checks tool before you finish and fix every ESLint and tsc error it reports. Docker may be unreachable in the sandbox, in which case the test is reported SKIPPED, never passed; the controller runs it on the host. Do not create probe or helper scripts to run checks; use run_checks."
+  ],
+  "resources": [
+    {
+      "path": "src/transport/rest.ts",
+      "startLine": 44,
+      "endLine": 51,
+      "purpose": "entityTypeSchema, which gains 'image'."
+    },
+    {
+      "path": "src/transport/rest.ts",
+      "startLine": 70,
+      "endLine": 80,
+      "purpose": "storeEntitySchema: the request-schema style the new image schemas copy."
+    },
+    {
+      "path": "src/transport/rest.ts",
+      "startLine": 117,
+      "endLine": 131,
+      "purpose": "searchEntitiesSchema, which gains include_bytes."
+    },
+    {
+      "path": "src/transport/rest.ts",
+      "startLine": 258,
+      "endLine": 299,
+      "purpose": "toStoredEntity and toSearchStoredEntity: the serialization used by the image routes."
+    },
+    {
+      "path": "src/transport/rest.ts",
+      "startLine": 300,
+      "endLine": 331,
+      "purpose": "registerRestRoutes options and the POST /api/entities handler the upload route mirrors."
+    },
+    {
+      "path": "src/transport/rest.ts",
+      "startLine": 436,
+      "endLine": 493,
+      "purpose": "The bulk-archive and DELETE handlers that must pass imageStorage, and GET /api/entities/:id: the recallEntity call with read, type and visibility checks the bytes route reuses."
+    },
+    {
+      "path": "src/transport/rest.ts",
+      "startLine": 553,
+      "endLine": 605,
+      "purpose": "POST /api/search: where include_bytes and the image lane enter, and the response mapping that gains `image`."
+    },
+    {
+      "path": "src/transport/mcp.ts",
+      "startLine": 68,
+      "endLine": 78,
+      "purpose": "MCP entityTypeSchema, which gains 'image'."
+    },
+    {
+      "path": "src/transport/mcp.ts",
+      "startLine": 244,
+      "endLine": 258,
+      "purpose": "createSessionServer options, where the image dependencies arrive."
+    },
+    {
+      "path": "src/transport/mcp.ts",
+      "startLine": 260,
+      "endLine": 296,
+      "purpose": "The `store` tool: the envelope, toolFromService usage and compact output the new store_image tool mirrors."
+    },
+    {
+      "path": "src/transport/mcp.ts",
+      "startLine": 474,
+      "endLine": 553,
+      "purpose": "The `search` tool: input schema, full_response/toon handling and the result mapping that gains include_bytes and `image`."
+    },
+    {
+      "path": "src/transport/mcp.ts",
+      "startLine": 590,
+      "endLine": 601,
+      "purpose": "The `delete` tool, which must pass imageStorage to softDeleteEntity."
+    },
+    {
+      "path": "src/transport/mcp.ts",
+      "startLine": 932,
+      "endLine": 955,
+      "purpose": "registerMcpRoutes options object, where the image dependencies are passed through."
+    },
+    {
+      "path": "src/util/search-output.ts",
+      "startLine": 201,
+      "endLine": 224,
+      "purpose": "compactSearchResponse: the field-by-field rebuild that currently drops the image block."
+    },
+    {
+      "path": "src/transport/admin.ts",
+      "startLine": 118,
+      "endLine": 135,
+      "purpose": "The admin create-key entityTypeSchema and createAdminApiKeySchema, which gain 'image' for allowedTypes."
+    },
+    {
+      "path": "src/index.ts",
+      "startLine": 65,
+      "endLine": 89,
+      "purpose": "AppOptions, which gains the optional image storage, provider and limits."
+    },
+    {
+      "path": "src/index.ts",
+      "startLine": 239,
+      "endLine": 345,
+      "purpose": "createApp: the registerAdminRoutes/registerRestRoutes/registerMcpRoutes option objects that gain the image dependencies."
+    },
+    {
+      "path": "src/auth/key-service.ts",
+      "startLine": 113,
+      "endLine": 145,
+      "purpose": "requireScope, checkTypeAccess and checkVisibilityAccess."
+    },
+    {
+      "path": "tests/contract/rest-api.test.ts",
+      "startLine": 30,
+      "endLine": 70,
+      "purpose": "The createApp + createKey + app.request test style the slice test follows."
+    }
+  ]
+}

@@ -216,7 +216,51 @@ const configSchema = z
       z.coerce.number().int().positive().optional()
     ),
     EMBEDDING_BASE_URL: optionalString,
-    EMBEDDING_API_KEY: optionalString
+    EMBEDDING_API_KEY: optionalString,
+    IMAGE_STORAGE_DIR: z.preprocess(
+      emptyToUndefined,
+      z.string().min(1).default('./data/images')
+    ),
+    IMAGE_MAX_BYTES: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().int().positive().default(4194304)
+    ),
+    IMAGE_INPUT_SIZE: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().int().positive().default(1024)
+    ),
+    IMAGE_RESTORE_MAX_BYTES: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().int().positive().default(2147483648)
+    ),
+    IMAGE_EMBEDDING_PROVIDER: z.preprocess(
+      emptyToUndefined,
+      z.enum(['google']).default('google')
+    ),
+    IMAGE_EMBEDDING_MODEL: z.preprocess(
+      emptyToUndefined,
+      z.string().min(1).default('gemini-embedding-2')
+    ),
+    // Must equal the vector(N) pin in 019_image_entities.sql; changing one
+    // without the other requires a new migration.
+    IMAGE_EMBEDDING_DIMENSIONS: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().int().positive().default(3072)
+    ),
+    IMAGE_EMBEDDING_BASE_URL: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .min(1)
+        .default('https://generativelanguage.googleapis.com/v1beta')
+    ),
+    // Optional here, like OPENAI_API_KEY: enforced at startup by a later
+    // slice, not by load-time validation.
+    IMAGE_EMBEDDING_API_KEY: optionalString,
+    IMAGE_EMBEDDING_TIMEOUT_MS: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().int().positive().default(30000)
+    )
   })
   .superRefine((cfg, ctx) => {
     if (cfg.OAUTH_ENABLED && !cfg.PUBLIC_BASE_URL) {

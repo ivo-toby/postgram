@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "dependencyMounts": [
+    "node_modules"
+  ],
+  "checks": [
+    {
+      "id": "image-enrich-check",
+      "argv": [
+        "node",
+        "changes/i-want-postgram-to-be-able-to-process-images/slice-check.mjs",
+        "src/services/embeddings/image-providers.ts",
+        "src/services/enrichment-worker.ts",
+        "src/services/queue-service.ts",
+        "src/services/admin-maintenance-service.ts",
+        "src/transport/admin-maintenance.ts",
+        "tests/unit/image-providers.test.ts"
+      ],
+      "timeoutMs": 600000,
+      "criteria": [
+        "C1"
+      ],
+      "covers": [
+        "typecheck"
+      ]
+    }
+  ]
+}

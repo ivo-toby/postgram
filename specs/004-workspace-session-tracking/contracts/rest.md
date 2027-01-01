@@ -3,6 +3,7 @@
 ## Conventions
 
 - **Auth**: every endpoint needs a bearer API key, like the existing `/api/*` routes.
+- **Tag-restricted keys** (`allowed_tags` set) are refused with 403 `FORBIDDEN` where the data has no tags: `POST /api/workspaces/report`, `GET /api/machines`, `PUT /api/machines/:alias`, `PUT /api/repositories`, and unlinking with `PATCH /api/workspaces/:id`. Workspace hooks therefore need a key without a tag limit.
 - **Errors** use the existing envelope `{ error: { code, message, details } }`:
 
   | Status | Code |
@@ -98,8 +99,8 @@ The same object is returned everywhere a workspace appears:
 
 ### Visibility (FR-040)
 
-- A **linked** workspace is visible only when the caller can see its feature: type `task` allowed, and feature visibility in `allowedVisibility`.
-- An **unlinked** workspace is visible only when `personal` is in `allowedVisibility`.
+- A **linked** workspace is visible only when the caller can see its feature: type `task` allowed, feature visibility in `allowedVisibility`, and, for a tag-restricted key, at least one of its tags on the feature.
+- An **unlinked** workspace is visible only when `personal` is in `allowedVisibility` and the key has no tag limit.
 - Invisible workspaces are never returned, and are treated as 404 by id.
 
 ### Audit operations
@@ -109,6 +110,7 @@ Written by structural changes only:
 - `machine_create`
 - `workspace_create`
 - `workspace_link`
+- `workspace_delete`
 - `session_create`
 - `session_end`
 - `session_interrupt`
@@ -116,7 +118,7 @@ Written by structural changes only:
 - `feature_pr`
 - `repository_update`
 
-`entity_id` holds the workspace or feature id. Activity-only updates write no audit row.
+`entity_id` holds the workspace or feature id. It is null for `machine_create`, `session_interrupt` and `repository_update`. Activity-only updates write no audit row.
 
 ---
 

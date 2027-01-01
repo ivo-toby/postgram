@@ -98,7 +98,8 @@ const publicAuth: AuthContext = {
   clientId: 'search-quality-public',
   scopes: ['read'],
   allowedTypes: null,
-  allowedVisibility: ['personal', 'work', 'shared']
+  allowedVisibility: ['personal', 'work', 'shared'],
+  allowedTags: null
 };
 
 function usageError(message: string): Error {
@@ -385,7 +386,8 @@ function privateAuth(clientId: string): AuthContext {
     clientId,
     scopes: ['read'],
     allowedTypes: null,
-    allowedVisibility: ['personal', 'work', 'shared']
+    allowedVisibility: ['personal', 'work', 'shared'],
+    allowedTags: null
   };
 }
 

@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 
+import { entityAccessParams, entityAccessSql } from '../auth/entity-access.js';
 import type { AuthContext } from '../auth/types.js';
 
 export type QueueFailure = {
@@ -50,8 +51,8 @@ type FailureRow = {
   updated_at: Date;
 };
 
-// Counts and failure details are scoped to the calling key's allowed types
-// and visibility — a restricted key must not see aggregate counts or failure
+// Counts and failure details are scoped to the calling key's allowed types,
+// visibility and tags — a restricted key must not see aggregate counts or failure
 // messages for entities it cannot otherwise read.
 export async function getQueueStatus(
   pool: Pool,
@@ -62,9 +63,6 @@ export async function getQueueStatus(
     extractionEnabled?: boolean;
   } = {}
 ): Promise<QueueStatus> {
-  const allowedTypes = auth.allowedTypes;
-  const allowedVisibility = auth.allowedVisibility;
-
   const countsResult = await pool.query<QueueRow>(
     `
       SELECT
@@ -80,10 +78,9 @@ export async function getQueueStatus(
         COUNT(*) FILTER (WHERE extraction_status IS NOT NULL)::text                                                                         AS extraction_any
       FROM entities
       WHERE content IS NOT NULL
-        AND ($1::text[] IS NULL OR type = ANY($1))
-        AND visibility = ANY($2)
+        AND ${entityAccessSql('', ['$1', '$2', '$3'])}
     `,
-    [allowedTypes, allowedVisibility]
+    entityAccessParams(auth)
   );
 
   const row = countsResult.rows[0];
@@ -117,20 +114,19 @@ export async function getQueueStatus(
       `
         SELECT id, type, kind, error, metadata, updated_at
         FROM (
-          SELECT id, type, 'enrichment'::text AS kind, enrichment_error AS error, metadata, updated_at, visibility
+          SELECT id, type, 'enrichment'::text AS kind, enrichment_error AS error, metadata, updated_at, visibility, tags
           FROM entities
           WHERE enrichment_status = 'failed' AND enrichment_error IS NOT NULL
           UNION ALL
-          SELECT id, type, 'extraction'::text AS kind, extraction_error AS error, metadata, updated_at, visibility
+          SELECT id, type, 'extraction'::text AS kind, extraction_error AS error, metadata, updated_at, visibility, tags
           FROM entities
           WHERE extraction_status = 'failed' AND extraction_error IS NOT NULL
         ) AS failures
-        WHERE ($1::text[] IS NULL OR type = ANY($1))
-          AND visibility = ANY($2)
+        WHERE ${entityAccessSql('', ['$1', '$2', '$3'])}
         ORDER BY updated_at DESC
-        LIMIT $3
+        LIMIT $4
       `,
-      [allowedTypes, allowedVisibility, limit]
+      [...entityAccessParams(auth), limit]
     );
 
     status.failures = failuresResult.rows.map((r) => {

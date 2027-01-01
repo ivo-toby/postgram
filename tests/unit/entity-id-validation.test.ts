@@ -11,7 +11,8 @@ const auth: AuthContext = {
   clientId: 'recall-key',
   scopes: ['read'],
   allowedTypes: null,
-  allowedVisibility: ['personal', 'work', 'shared']
+  allowedVisibility: ['personal', 'work', 'shared'],
+  allowedTags: null
 };
 
 describe('recallEntity id validation', () => {

@@ -6,6 +6,7 @@
 import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
+import { refuseTagRestrictedKey } from '../auth/entity-access.js';
 import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
@@ -58,6 +59,7 @@ export function listMachines(
   return ResultAsync.fromPromise(
     (async () => {
       requireScope(auth, 'read');
+      refuseTagRestrictedKey(auth, 'machines');
 
       const result = await pool.query<MachineRow>(
         `SELECT ${MACHINE_COLUMNS} FROM machines ORDER BY alias ASC`
@@ -82,6 +84,7 @@ export function setMachineConnectTarget(
   return ResultAsync.fromPromise(
     (async () => {
       requireScope(auth, 'write');
+      refuseTagRestrictedKey(auth, 'machines');
 
       if (
         input.connectTarget !== null &&

@@ -33,7 +33,7 @@ type ApiKeyRow = {
   scopes: Scope[];
   allowed_types: EntityType[] | null;
   allowed_visibility: Visibility[];
-  allowed_tags?: string[] | null;
+  allowed_tags: string[] | null;
   is_active: boolean;
   created_at: Date;
   last_used_at: Date | null;
@@ -74,16 +74,19 @@ function isPgErrorCode(error: unknown, code: string): boolean {
   );
 }
 
+/**
+ * Only a missing list means "no limit". An empty list stays empty and matches
+ * nothing, so a mistake can never turn into an unrestricted key.
+ */
 export function normalizeAllowedTags(
   tags?: readonly string[] | null
 ): string[] | null {
-  if (!tags || tags.length === 0) {
+  if (!tags) {
     return null;
   }
-  const normalized = [
+  return [
     ...new Set(tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0))
   ];
-  return normalized.length > 0 ? normalized : null;
 }
 
 function mapApiKeyRecord(row: ApiKeyRow): ApiKeyRecord {
@@ -111,7 +114,7 @@ function toAuthContext(record: ApiKeyRecord): AuthContext {
     scopes: record.scopes,
     allowedTypes: record.allowedTypes,
     allowedVisibility: record.allowedVisibility,
-    allowedTags: normalizeAllowedTags(record.allowedTags)
+    allowedTags: record.allowedTags
   };
 }
 
@@ -163,7 +166,7 @@ export function checkTagAccess(
   auth: AuthContext,
   tags: readonly string[]
 ): void {
-  const allowedTags = normalizeAllowedTags(auth.allowedTags);
+  const { allowedTags } = auth;
   if (!allowedTags) {
     return;
   }
@@ -182,6 +185,14 @@ export function createKey(
 ): ServiceResult<CreateKeyResult> {
   return ResultAsync.fromPromise(
     (async () => {
+      const allowedTags = normalizeAllowedTags(input.allowedTags);
+      if (allowedTags?.length === 0) {
+        throw new AppError(
+          ErrorCode.VALIDATION,
+          'allowed tags must contain at least one tag; leave them out for no tag limit'
+        );
+      }
+
       const plaintextKey = generatePlaintextKey(input.name);
       const keyHash = await argon2.hash(plaintextKey, {
         type: argon2.argon2id
@@ -211,7 +222,7 @@ export function createKey(
           input.scopes ?? ['read'],
           input.allowedTypes ?? null,
           input.allowedVisibility ?? ['shared'],
-          normalizeAllowedTags(input.allowedTags)
+          allowedTags
         ]
       );
 

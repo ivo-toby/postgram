@@ -198,7 +198,8 @@ function makeAuthContext(apiKeyId: string): AuthContext {
     clientId: 'admin-maintenance-seed',
     scopes: ['read', 'write', 'delete'],
     allowedTypes: null,
-    allowedVisibility: ['personal', 'work', 'shared']
+    allowedVisibility: ['personal', 'work', 'shared'],
+    allowedTags: null
   };
 }
 

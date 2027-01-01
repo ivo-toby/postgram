@@ -36,6 +36,7 @@ function auth(overrides: Partial<AuthContext> = {}): AuthContext {
     scopes: ['read', 'write'],
     allowedTypes: null,
     allowedVisibility: ['personal', 'work', 'shared'],
+    allowedTags: null,
     ...overrides
   };
 }

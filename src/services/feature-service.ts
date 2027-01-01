@@ -1,6 +1,12 @@
 import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
+import {
+  canAccessEntity,
+  entityAccessParams,
+  entityAccessSql,
+  refuseTagRestrictedKey
+} from '../auth/entity-access.js';
 import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
@@ -112,11 +118,7 @@ export function resolveFeatureId(
           [id]
         );
         const row = result.rows[0];
-        if (
-          !row ||
-          !auth.allowedVisibility.includes(row.visibility) ||
-          (auth.allowedTypes !== null && !auth.allowedTypes.includes(row.type))
-        ) {
+        if (!row || !canAccessEntity(auth, row)) {
           throw new AppError(ErrorCode.NOT_FOUND, 'feature not found');
         }
         if (row.type !== 'task') {
@@ -128,10 +130,6 @@ export function resolveFeatureId(
         return mapEntity(row);
       }
 
-      if (auth.allowedTypes !== null && !auth.allowedTypes.includes('task')) {
-        throw new AppError(ErrorCode.NOT_FOUND, 'feature not found');
-      }
-
       const result = await pool.query<EntityRow>(
         `
           SELECT *
@@ -139,10 +137,10 @@ export function resolveFeatureId(
           WHERE type = 'task'
             AND status IS DISTINCT FROM 'archived'
             AND id::text LIKE $1 || '%'
-            AND visibility = ANY($2)
+            AND ${entityAccessSql('', ['$2', '$3', '$4'])}
           ORDER BY id
         `,
-        [id, auth.allowedVisibility]
+        [id, ...entityAccessParams(auth)]
       );
 
       if (result.rows.length === 0) {
@@ -215,6 +213,7 @@ export function setRepositoryReleaseOnMerge(
   return ResultAsync.fromPromise(
     (async () => {
       requireScope(auth, 'write');
+      refuseTagRestrictedKey(auth, 'repository settings');
 
       const remote = normalizeRemote(input.remote);
       if (remote === '') {

@@ -136,7 +136,8 @@ describe('workspace routes (contract)', () => {
       clientId: 'workspace-routes-test',
       scopes: ['read', 'write'],
       allowedTypes: null,
-      allowedVisibility: ['personal', 'work', 'shared']
+      allowedVisibility: ['personal', 'work', 'shared'],
+      allowedTags: null
     };
   });
 

@@ -288,7 +288,9 @@ keyCommand
         scopes: parseCommaList(options.scopes) as Scope[] | undefined,
         allowedTypes: parseCommaList(options.types) as EntityType[] | null | undefined,
         allowedVisibility: parseCommaList(options.visibility) as Visibility[] | undefined,
-        allowedTags: parseCommaList(options.tags)
+        // An empty --tags must fail, not create a key without a tag limit.
+        allowedTags:
+          options.tags === undefined ? null : (parseCommaList(options.tags) ?? [])
       });
 
       if (created.isErr()) {
@@ -1231,7 +1233,8 @@ program
         clientId: null,
         scopes: ['read', 'write', 'delete'] as const,
         allowedTypes: null,
-        allowedVisibility: ['personal', 'work', 'shared'] as const
+        allowedVisibility: ['personal', 'work', 'shared'] as const,
+        allowedTags: null
       };
 
       let entitiesProcessed = 0;

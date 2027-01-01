@@ -3,6 +3,7 @@
 import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
+import { entityAccessParams, entityAccessSql } from '../auth/entity-access.js';
 import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
@@ -43,10 +44,6 @@ function toAppError(error: unknown, fallbackMessage: string): AppError {
   return new AppError(ErrorCode.INTERNAL, fallbackMessage);
 }
 
-function taskTypeAllowed(auth: AuthContext): boolean {
-  return auth.allowedTypes === null || auth.allowedTypes.includes('task');
-}
-
 async function loadFeatureTasks(
   pool: Pool,
   auth: AuthContext,
@@ -57,10 +54,10 @@ async function loadFeatureTasks(
       SELECT id, content, status, metadata
         FROM entities
        WHERE type = 'task'
-         AND visibility = ANY($1::text[])
-         AND (metadata->>'kind' = 'feature' OR id = ANY($2::uuid[]))
+         AND ${entityAccessSql('', ['$1', '$2', '$3'])}
+         AND (metadata->>'kind' = 'feature' OR id = ANY($4::uuid[]))
     `,
-    [auth.allowedVisibility, workspaceFeatureIds]
+    [...entityAccessParams(auth), workspaceFeatureIds]
   );
 
   return result.rows.map(toWhereFeature);
@@ -116,19 +113,13 @@ export function getWhere(
         { now, dormantAfterDays: options.dormantAfterDays }
       );
 
-      const features = taskTypeAllowed(auth)
-        ? await loadFeatureTasks(
-            pool,
-            auth,
-            [
-              ...new Set(
-                workspaces
-                  .map((workspace) => workspace.feature_id)
-                  .filter((id): id is string => id !== null)
-              )
-            ]
-          )
-        : [];
+      const features = await loadFeatureTasks(pool, auth, [
+        ...new Set(
+          workspaces
+            .map((workspace) => workspace.feature_id)
+            .filter((id): id is string => id !== null)
+        )
+      ]);
 
       const groups = buildWhereGroups({
         view,

@@ -13,7 +13,8 @@ const searchAuth: AuthContext = {
   clientId: 'search-key',
   scopes: ['read'],
   allowedTypes: null,
-  allowedVisibility: ['personal', 'work', 'shared']
+  allowedVisibility: ['personal', 'work', 'shared'],
+  allowedTags: null
 };
 
 const activeTestModel = {

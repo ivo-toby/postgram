@@ -382,6 +382,7 @@ export function registerRestRoutes(
     const input = {
       clientId: auth.clientId,
       allowedVisibility: auth.allowedVisibility,
+      allowedTags: auth.allowedTags,
       now,
       limit: body.limit,
       olderThanMs: body.older_than_ms,

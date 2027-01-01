@@ -14,7 +14,8 @@ function makeAuthContext(): AuthContext {
     clientId: 'edge-key',
     scopes: ['read', 'write', 'delete'],
     allowedTypes: null,
-    allowedVisibility: ['personal', 'work', 'shared']
+    allowedVisibility: ['personal', 'work', 'shared'],
+    allowedTags: null
   };
 }
 

@@ -15,7 +15,8 @@ function unrestrictedAuth(): AuthContext {
     clientId: 'queue-unrestricted',
     scopes: ['read', 'write', 'delete'],
     allowedTypes: null,
-    allowedVisibility: ['personal', 'work', 'shared']
+    allowedVisibility: ['personal', 'work', 'shared'],
+    allowedTags: null
   };
 }
 
@@ -156,7 +157,8 @@ describe('queue-service', () => {
       clientId: 'queue-restricted',
       scopes: ['read'],
       allowedTypes: ['document'],        // memory excluded
-      allowedVisibility: ['shared']      // personal excluded
+      allowedVisibility: ['shared'],     // personal excluded
+      allowedTags: null
     };
 
     const status = await getQueueStatus(database.pool, restricted, {

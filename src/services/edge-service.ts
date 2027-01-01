@@ -2,12 +2,11 @@ import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
 import {
-  checkTagAccess,
-  checkTypeAccess,
-  checkVisibilityAccess,
-  normalizeAllowedTags,
-  requireScope
-} from '../auth/key-service.js';
+  checkEntityAccess,
+  entityAccessParams,
+  entityAccessSql
+} from '../auth/entity-access.js';
+import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
 import type {
@@ -155,9 +154,7 @@ async function enforceEntityAccess(
       throw new AppError(ErrorCode.NOT_FOUND, 'Entity not found');
     }
 
-    checkTypeAccess(auth, entity.type);
-    checkVisibilityAccess(auth, entity.visibility);
-    checkTagAccess(auth, entity.tags);
+    checkEntityAccess(auth, entity);
     if (!matchesOwnerFilter(entity.owner, owner)) {
       throw new AppError(ErrorCode.NOT_FOUND, 'Entity not found');
     }
@@ -295,6 +292,11 @@ export function listEdges(
         params.push(options.relation);
         whereClause = `${whereClause} AND edges.relation = $${params.length}`;
       }
+      const access = [
+        `$${params.length + 1}`,
+        `$${params.length + 2}`,
+        `$${params.length + 3}`
+      ] as const;
 
       const result = await pool.query<EdgeRow>(
         `
@@ -305,22 +307,16 @@ export function listEdges(
           WHERE ${whereClause}
             AND src.status IS DISTINCT FROM 'archived'
             AND tgt.status IS DISTINCT FROM 'archived'
-            AND ($${params.length + 1}::text[] IS NULL OR src.type = ANY($${params.length + 1}))
-            AND ($${params.length + 1}::text[] IS NULL OR tgt.type = ANY($${params.length + 1}))
-            AND src.visibility = ANY($${params.length + 2})
-            AND tgt.visibility = ANY($${params.length + 2})
-            AND ${ownerSqlCondition('src.owner', `$${params.length + 3}`)}
-            AND ${ownerSqlCondition('tgt.owner', `$${params.length + 3}`)}
-            AND ($${params.length + 4}::text[] IS NULL OR src.tags && $${params.length + 4})
-            AND ($${params.length + 4}::text[] IS NULL OR tgt.tags && $${params.length + 4})
+            AND ${entityAccessSql('src', access)}
+            AND ${entityAccessSql('tgt', access)}
+            AND ${ownerSqlCondition('src.owner', `$${params.length + 4}`)}
+            AND ${ownerSqlCondition('tgt.owner', `$${params.length + 4}`)}
           ORDER BY edges.created_at DESC
         `,
         [
           ...params,
-          auth.allowedTypes,
-          auth.allowedVisibility,
-          options.owner ?? null,
-          normalizeAllowedTags(auth.allowedTags)
+          ...entityAccessParams(auth),
+          options.owner ?? null
         ]
       );
 
@@ -377,16 +373,12 @@ export function expandGraph(
               AND ($3::text[] IS NULL OR e.relation = ANY($3))
               AND src.status IS DISTINCT FROM 'archived'
               AND tgt.status IS DISTINCT FROM 'archived'
-              AND ($4::text[] IS NULL OR src.type = ANY($4))
-              AND ($4::text[] IS NULL OR tgt.type = ANY($4))
-              AND src.visibility = ANY($5)
-              AND tgt.visibility = ANY($5)
+              AND ${entityAccessSql('src', ['$4', '$5', '$8'])}
+              AND ${entityAccessSql('tgt', ['$4', '$5', '$8'])}
               AND ${ownerSqlCondition('src.owner', '$6')}
               AND ${ownerSqlCondition('tgt.owner', '$6')}
               AND ${scopedMemoryVisibilitySql('src.metadata', '$7')}
               AND ${scopedMemoryVisibilitySql('tgt.metadata', '$7')}
-              AND ($8::text[] IS NULL OR src.tags && $8)
-              AND ($8::text[] IS NULL OR tgt.tags && $8)
           )
           SELECT DISTINCT id FROM reachable
         `,
@@ -398,7 +390,7 @@ export function expandGraph(
           auth.allowedVisibility,
           options.owner ?? null,
           auth.clientId,
-          normalizeAllowedTags(auth.allowedTags)
+          auth.allowedTags
         ]
       );
 
@@ -426,17 +418,15 @@ export function expandGraph(
           FROM entities
           WHERE id = ANY($1)
             AND status IS DISTINCT FROM 'archived'
-            AND ($2::text[] IS NULL OR type = ANY($2))
-            AND visibility = ANY($3)
+            AND ${entityAccessSql('', ['$2', '$3', '$5'])}
             AND ${ownerSqlCondition('owner', '$4')}
-            AND ($5::text[] IS NULL OR tags && $5)
         `,
         [
           reachableIds,
           auth.allowedTypes,
           auth.allowedVisibility,
           options.owner ?? null,
-          normalizeAllowedTags(auth.allowedTags)
+          auth.allowedTags
         ]
       );
 
@@ -476,7 +466,6 @@ export function getGraphHubs(
       requireScope(auth, 'read');
 
       const limit = Math.min(Math.max(options.limit ?? 20, 1), 100);
-      const allowedTags = normalizeAllowedTags(auth.allowedTags);
 
       const result = await pool.query<{
         id: string;
@@ -497,11 +486,9 @@ export function getGraphHubs(
             SELECT id, type, visibility
             FROM entities
             WHERE status IS DISTINCT FROM 'archived'
-              AND ($1::text[] IS NULL OR type = ANY($1))
-              AND visibility = ANY($2)
+              AND ${entityAccessSql('', ['$1', '$2', '$5'])}
               AND ${ownerSqlCondition('owner', '$3')}
               AND ${scopedMemoryVisibilitySql('metadata', '$4')}
-              AND ($5::text[] IS NULL OR tags && $5)
           ),
           visible_edges AS (
             SELECT e.source_id, e.target_id
@@ -551,7 +538,7 @@ export function getGraphHubs(
           auth.allowedVisibility,
           options.owner ?? null,
           auth.clientId,
-          allowedTags,
+          auth.allowedTags,
           options.type ?? null,
           options.visibility ?? null,
           limit
@@ -655,7 +642,6 @@ export function findShortestPath(
 
       await enforceEntityAccess(pool, auth, [fromId, toId], 'read', options.owner);
 
-      const allowedTags = normalizeAllowedTags(auth.allowedTags);
       const relationFilter = options.relationTypes?.length
         ? options.relationTypes
         : null;
@@ -696,16 +682,12 @@ export function findShortestPath(
             JOIN entities next ON next.id = steps.next_id
             WHERE parent.status IS DISTINCT FROM 'archived'
               AND next.status IS DISTINCT FROM 'archived'
-              AND ($3::text[] IS NULL OR parent.type = ANY($3))
-              AND ($3::text[] IS NULL OR next.type = ANY($3))
-              AND parent.visibility = ANY($4)
-              AND next.visibility = ANY($4)
+              AND ${entityAccessSql('parent', ['$3', '$4', '$7'])}
+              AND ${entityAccessSql('next', ['$3', '$4', '$7'])}
               AND ${ownerSqlCondition('parent.owner', '$5')}
               AND ${ownerSqlCondition('next.owner', '$5')}
               AND ${scopedMemoryVisibilitySql('parent.metadata', '$6')}
               AND ${scopedMemoryVisibilitySql('next.metadata', '$6')}
-              AND ($7::text[] IS NULL OR parent.tags && $7)
-              AND ($7::text[] IS NULL OR next.tags && $7)
             ORDER BY steps.next_id, steps.parent_id
           `,
           [
@@ -715,7 +697,7 @@ export function findShortestPath(
             auth.allowedVisibility,
             options.owner ?? null,
             auth.clientId,
-            allowedTags
+            auth.allowedTags
           ]
         );
         return rows.map((row) => [row.parent_id, row.next_id]);

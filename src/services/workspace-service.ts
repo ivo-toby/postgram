@@ -6,6 +6,7 @@
 import { ResultAsync } from 'neverthrow';
 import type { Pool, PoolClient } from 'pg';
 
+import { refuseTagRestrictedKey } from '../auth/entity-access.js';
 import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
@@ -399,6 +400,9 @@ export function reportWorkspace(
       }
 
       requireScope(auth, 'write');
+      // The report writes and returns a workspace by path, whatever it is
+      // linked to, and an unlinked one has no tags to check.
+      refuseTagRestrictedKey(auth, 'workspace reports');
 
       const client = await pool.connect();
 

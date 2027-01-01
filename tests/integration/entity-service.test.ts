@@ -35,6 +35,7 @@ function makeAuthContext(
     scopes: ['read', 'write', 'delete'],
     allowedTypes: null,
     allowedVisibility: ['personal', 'work', 'shared'],
+    allowedTags: null,
     ...overrides
   };
 }

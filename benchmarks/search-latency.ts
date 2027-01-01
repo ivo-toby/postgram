@@ -92,7 +92,8 @@ const auth: AuthContext = {
   clientId: 'benchmark-key',
   scopes: ['read'],
   allowedTypes: null,
-  allowedVisibility: ['personal', 'work', 'shared']
+  allowedVisibility: ['personal', 'work', 'shared'],
+  allowedTags: null
 };
 
 function percentile(sorted: number[], fraction: number): number {

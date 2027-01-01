@@ -535,7 +535,8 @@ export function createEnrichmentWorker(options: EnrichmentWorkerOptions) {
           clientId: null,
           scopes: ['read', 'write', 'delete'] as const,
           allowedTypes: null,
-          allowedVisibility: ['personal', 'work', 'shared'] as const
+          allowedVisibility: ['personal', 'work', 'shared'] as const,
+          allowedTags: null
         };
 
         while (await processNextExtractionEntity(extractionAuth)) {

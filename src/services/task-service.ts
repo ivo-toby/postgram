@@ -1,10 +1,8 @@
 import { errAsync, ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
-import {
-  normalizeAllowedTags,
-  requireScope
-} from '../auth/key-service.js';
+import { canAccessEntity, entityAccessSql } from '../auth/entity-access.js';
+import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { PaginatedResult, ServiceResult } from '../types/common.js';
 import type {
@@ -209,8 +207,7 @@ export function listTasks(
             AND ($1::text IS NULL OR status = $1)
             AND ($2::boolean = true OR status IS DISTINCT FROM 'archived')
             AND ($3::text IS NULL OR metadata->>'context' = $3)
-            AND visibility = ANY($4)
-            AND ($8::text[] IS NULL OR tags && $8)
+            AND ${entityAccessSql('', ['$8', '$4', '$9'])}
             AND (
               $7::text = 'all'
               OR (metadata->>'kind' IS NOT DISTINCT FROM 'feature') = ($7::text = 'feature')
@@ -227,7 +224,8 @@ export function listTasks(
           limit,
           offset,
           input.kind ?? 'all',
-          normalizeAllowedTags(auth.allowedTags)
+          auth.allowedTypes,
+          auth.allowedTags
         ]
       );
 
@@ -279,8 +277,9 @@ export function updateTask(
       const result = await pool.query<{
         type: string;
         visibility: Visibility;
+        tags: string[];
         metadata: Record<string, unknown>;
-      }>('SELECT type, visibility, metadata FROM entities WHERE id = $1', [
+      }>('SELECT type, visibility, tags, metadata FROM entities WHERE id = $1', [
         input.id
       ]);
       return result.rows[0] ?? null;
@@ -291,16 +290,7 @@ export function updateTask(
       return callUpdateEntity(merged);
     }
 
-    if (
-      auth.allowedTypes !== null &&
-      !auth.allowedTypes.includes('task')
-    ) {
-      return callUpdateEntity(merged);
-    }
-
-    if (
-      !auth.allowedVisibility.includes(row.visibility)
-    ) {
+    if (!canAccessEntity(auth, { ...row, type: 'task' })) {
       return callUpdateEntity(merged);
     }
 

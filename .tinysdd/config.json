@@ -1,24 +1,20 @@
 {
   "schemaVersion": 1,
-  "defaultWorker": "titan-qwen38-pi",
+  "defaultWorker": "randal-qwen36",
   "workers": {
     "randal-qwen36": {
       "type": "pi",
       "provider": "litellm",
-      "model": "randal-mi50/llamacpp/Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf",
-      "profile": "randal-qwen38-next-flash-32k-v1",
+      "model": "titan/llamacpp/qwen4-35b-a3b-196k",
       "limits": {
-        "maxToolCalls": 1000
+        "maxToolCalls": 1000,
+        "timeoutMs": 1800000
       }
     },
-    "titan-qwen38-pi": {
+    "qwen4": {
       "type": "pi",
-      "provider": "titan",
-      "model": "titan/llamacpp/qwen3.8-pi-q4km-128k",
-      "profile": "titan-qwen38-pi-128k-medium-v1",
-      "limits": {
-        "maxToolCalls": 1000
-      }
+      "provider": "litellm",
+      "model": "titan/llamacpp/caveling-262k"
     }
   },
   "phaseGates": {

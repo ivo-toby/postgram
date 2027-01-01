@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "facts": [
+    "Repository conventions: TypeScript on Node 22, tsconfig strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes + verbatimModuleSyntax with module/moduleResolution NodeNext, so EVERY relative import ends in .js. A missing .js is TS2835.",
+    "ESLint runs typescript-eslint recommendedTypeChecked with consistent-type-imports, no-floating-promises and require-await, plus no-unsafe-assignment/member-access/call/return. A JSON-parsed value is unknown: narrow with typeof/isRecord before reading a field.",
+    "`exactOptionalPropertyTypes`: `key?: T` does not accept `T | undefined`; add optional keys conditionally and do not cast to dodge it.",
+    "Never run tar, pg_dump or pg_restore for real in a test: every external command goes through the injected AdminBackupCommandRunner, and tests/contract/admin-backups-api.test.ts already fake pg_dump/tar/pg_restore that way (pg_dump writes the --file path, tar with -C creates the payload files, pg_restore --list returns a TOC string). The slice test copies that approach.",
+    "COMPATIBILITY CONSTRAINT: tests/contract/admin-backups-api.test.ts is protected and its TOC fixture lists exactly the pre-change tables (no image_embeddings). After this slice its restore-validate cases must still return 200. That is why the restore completeness check compares against a new ADMIN_BACKUP_REQUIRED_DATA_TABLES constant holding today's twenty tables, while ADMIN_BACKUP_DATA_TABLES (allowlist plus staging TRUNCATE list) gains image_embeddings.",
+    "The staging TRUNCATE statement is built from ADMIN_BACKUP_DATA_TABLES; adding image_embeddings there is safe because the trusted schema is created by migrations before the truncate. The TRUNCATE already uses RESTART IDENTITY CASCADE.",
+    "IMAGE_RESTORE_MAX_BYTES default is 2147483648 bytes and is read from config by the wiring slice; this slice receives it as an input value and never reads process.env.",
+    "IMAGE_STORAGE_DIR default is ./data/images and is likewise passed in. The image tree layout is <entityId>/original.<ext> with ext jpg|png|heic (slice image-upload).",
+    "MEMBER SAFETY: every listed archive member is checked. It is rejected when it is absolute (starts with '/'), contains a '..' segment, is not a regular file or directory, or is neither manifest.json, configuration.json, database.dump nor under 'images/'. The listing and the size cap run before any image member is extracted; never extract images first and validate afterwards. The listing runs only when manifest.json declares the images entry, so archives without images keep today's tar calls.",
+    "The protected files listed in the slice brief must not be edited, including tests/contract/admin-backups-api.test.ts. src/transport/admin-backups.ts is wired by the later wiring slice; do not edit it here. Do not edit files of other slices. Do not delete files.",
+    "The slice check runs `node changes/i-want-postgram-to-be-able-to-process-images/slice-check.mjs <files>`: Vitest on the listed test file, ESLint with --max-warnings=0 on the listed source files, and `tsc --noEmit -p tsconfig.json` for the whole project with errors inside the protected feature tests ignored. Call the run_checks tool before you finish and fix every ESLint and tsc error it reports. Do not create probe or helper scripts to run checks; use run_checks."
+  ],
+  "resources": [
+    {
+      "path": "src/services/admin-backup-service.ts",
+      "startLine": 40,
+      "endLine": 120,
+      "purpose": "CreateAdminBackupInput, ValidatedAdminBackupRestore, PrepareAdminBackupRestoreInput and StageAdminBackupRestoreInput: where the new image fields go."
+    },
+    {
+      "path": "src/services/admin-backup-service.ts",
+      "startLine": 128,
+      "endLine": 186,
+      "purpose": "SAFE_RUNTIME_CONFIG_KEYS, ADMIN_BACKUP_DATA_TABLES, ADMIN_BACKUP_DATA_TABLE_SET and the pg_restore TOC entry pattern."
+    },
+    {
+      "path": "src/services/admin-backup-service.ts",
+      "startLine": 358,
+      "endLine": 465,
+      "purpose": "createAdminBackupArchive: the manifest, the tar argument list and the temp-dir cleanup the images tree is added to."
+    },
+    {
+      "path": "src/services/admin-backup-service.ts",
+      "startLine": 490,
+      "endLine": 556,
+      "purpose": "readAndValidateManifest and hasArchivePath: the contents entries an old archive must still satisfy."
+    },
+    {
+      "path": "src/services/admin-backup-service.ts",
+      "startLine": 557,
+      "endLine": 600,
+      "purpose": "validatePgRestoreDataList: the allowlist check and the completeness check that must split into required and optional tables."
+    },
+    {
+      "path": "src/services/admin-backup-service.ts",
+      "startLine": 623,
+      "endLine": 700,
+      "purpose": "prepareAdminBackupRestore: the tar extraction and pg_restore --list steps the images member listing joins."
+    },
+    {
+      "path": "src/services/admin-backup-service.ts",
+      "startLine": 709,
+      "endLine": 780,
+      "purpose": "stageAdminBackupRestore: createdb, TRUNCATE, pg_restore and the verifier calls the image copy follows."
+    },
+    {
+      "path": "src/transport/admin-backups.ts",
+      "startLine": 44,
+      "endLine": 56,
+      "purpose": "AdminBackupRouteOptions, the option bag the wiring slice extends with the storage dir."
+    },
+    {
+      "path": "tests/contract/admin-backups-api.test.ts",
+      "startLine": 160,
+      "endLine": 240,
+      "purpose": "The fake commandRunner style (pg_dump writes --file, tar writes its output) the slice test follows."
+    }
+  ]
+}

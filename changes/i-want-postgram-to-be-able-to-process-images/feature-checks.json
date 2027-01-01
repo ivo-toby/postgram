@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "dependencyMounts": [
+    "node_modules"
+  ],
+  "checks": [
+    {
+      "id": "image-feature",
+      "argv": [
+        "node",
+        "node_modules/vitest/vitest.mjs",
+        "run",
+        "tests/contract/image-api.feature.test.ts",
+        "tests/contract/image-search.feature.test.ts",
+        "tests/integration/image-enrichment.feature.test.ts",
+        "tests/integration/image-backup.feature.test.ts"
+      ],
+      "timeoutMs": 600000,
+      "criteria": [
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C5",
+        "C6",
+        "C7",
+        "C8",
+        "C9",
+        "C10"
+      ]
+    }
+  ]
+}

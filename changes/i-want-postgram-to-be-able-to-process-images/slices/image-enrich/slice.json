@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "image-enrich",
+  "brief": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-enrich/brief.md",
+  "context": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-enrich/context.json",
+  "checks": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-enrich/checks.json",
+  "implementationFiles": [
+    "src/services/embeddings/image-providers.ts",
+    "src/services/enrichment-worker.ts",
+    "src/services/queue-service.ts",
+    "src/services/admin-maintenance-service.ts",
+    "src/transport/admin-maintenance.ts"
+  ],
+  "sliceTests": [
+    "tests/unit/image-providers.test.ts"
+  ],
+  "protect": [
+    "src/services/embeddings/providers.ts",
+    "src/services/embedding-service.ts",
+    "src/services/chunking-service.ts",
+    "tests/integration/enrichment-worker.test.ts",
+    "tests/integration/queue-service.test.ts",
+    "tests/unit/embedding-service.test.ts"
+  ],
+  "interfaces": [
+    "src/services/enrichment-worker.ts",
+    "src/services/queue-service.ts",
+    "src/services/embeddings/providers.ts",
+    "src/services/embedding-service.ts",
+    "src/services/admin-maintenance-service.ts",
+    "src/transport/admin-maintenance.ts"
+  ],
+  "dependsOn": [
+    "image-schema",
+    "image-upload"
+  ],
+  "budget": {
+    "maxImplementationFiles": null,
+    "maxSliceTestFiles": null,
+    "maxCompiledContextBytes": null
+  },
+  "openDecisions": [],
+  "testReview": {
+    "schemaVersion": 1,
+    "workflow": "slice-tests",
+    "criteria": [
+      {
+        "id": "image-providers-tests",
+        "requirementIds": [
+          "img-05",
+          "img-04",
+          "img-05a"
+        ],
+        "question": "Does the test prove that the same logical image supplied as JPEG and as PNG normalizes to byte-identical output, that EXIF orientation is applied, that an image above IMAGE_INPUT_SIZE is downscaled with its aspect ratio kept, and that the Google adapter posts inlineData for images and text for queries to models/{model}:embedContent with outputDimensionality and rejects a vector whose length differs from the configured dimension?",
+        "interfaces": [
+          "src/services/enrichment-worker.ts",
+          "src/services/queue-service.ts",
+          "src/services/embeddings/providers.ts",
+          "src/services/embedding-service.ts",
+          "src/services/admin-maintenance-service.ts",
+          "src/transport/admin-maintenance.ts"
+        ],
+        "testPaths": [
+          "tests/unit/image-providers.test.ts"
+        ]
+      }
+    ]
+  }
+}

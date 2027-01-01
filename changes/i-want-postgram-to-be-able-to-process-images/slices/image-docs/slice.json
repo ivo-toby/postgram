@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "image-docs",
+  "brief": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-docs/brief.md",
+  "context": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-docs/context.json",
+  "checks": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-docs/checks.json",
+  "implementationFiles": [
+    "docker-compose.yml",
+    "Dockerfile",
+    ".env.example",
+    "README.md"
+  ],
+  "sliceTests": [
+    "tests/unit/image-packaging.test.ts"
+  ],
+  "protect": [
+    "tests/unit/distributable-content.test.ts",
+    "tests/unit/docker-first-run.test.ts",
+    "bin/pgm-admin"
+  ],
+  "interfaces": [
+    "docker-compose.yml",
+    "Dockerfile",
+    ".env.example",
+    "README.md"
+  ],
+  "dependsOn": [
+    "image-wiring"
+  ],
+  "budget": {
+    "maxImplementationFiles": null,
+    "maxSliceTestFiles": null,
+    "maxCompiledContextBytes": null
+  },
+  "openDecisions": [],
+  "testReview": {
+    "schemaVersion": 1,
+    "workflow": "slice-tests",
+    "criteria": [
+      {
+        "id": "image-packaging-tests",
+        "requirementIds": [
+          "img-09"
+        ],
+        "question": "Does the test prove that every IMAGE_* key that src/config.ts declares appears in .env.example, in the README environment table and in the compose service environment, that the compose file declares and mounts a persistent image volume at the Dockerfile's image directory, and that the README names the three new endpoints and the two new tools plus the restore cap?",
+        "interfaces": [
+          "docker-compose.yml",
+          "Dockerfile",
+          ".env.example",
+          "README.md"
+        ],
+        "testPaths": [
+          "tests/unit/image-packaging.test.ts"
+        ]
+      }
+    ]
+  }
+}

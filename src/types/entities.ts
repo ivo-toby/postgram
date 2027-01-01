@@ -4,7 +4,8 @@ export type EntityType =
   | 'project'
   | 'task'
   | 'interaction'
-  | 'document';
+  | 'document'
+  | 'image';
 
 export type Visibility = 'personal' | 'work' | 'shared';
 

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "dependencyMounts": [
+    "node_modules"
+  ],
+  "checks": [
+    {
+      "id": "image-api-check",
+      "argv": [
+        "node",
+        "changes/i-want-postgram-to-be-able-to-process-images/slice-check.mjs",
+        "src/transport/rest.ts",
+        "src/transport/mcp.ts",
+        "src/util/search-output.ts",
+        "src/transport/admin.ts",
+        "src/index.ts",
+        "tests/contract/image-transport.test.ts"
+      ],
+      "timeoutMs": 600000,
+      "criteria": [
+        "C1"
+      ],
+      "covers": [
+        "typecheck"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "image-schema",
+  "brief": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-schema/brief.md",
+  "context": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-schema/context.json",
+  "checks": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-schema/checks.json",
+  "implementationFiles": [
+    "src/db/migrations/019_image_entities.sql",
+    "src/types/entities.ts",
+    "src/config.ts"
+  ],
+  "sliceTests": [
+    "tests/integration/image-schema.test.ts"
+  ],
+  "protect": [
+    "src/db/migrate.ts",
+    "src/db/migrations/001_initial_schema.sql",
+    "src/auth/key-service.ts",
+    "tests/helpers/postgres.ts",
+    "tests/unit/config.test.ts"
+  ],
+  "interfaces": [
+    "src/db/migrate.ts",
+    "src/types/entities.ts",
+    "src/config.ts",
+    "src/auth/key-service.ts"
+  ],
+  "dependsOn": [],
+  "budget": {
+    "maxImplementationFiles": null,
+    "maxSliceTestFiles": null,
+    "maxCompiledContextBytes": null
+  },
+  "openDecisions": [],
+  "testReview": {
+    "schemaVersion": 1,
+    "workflow": "slice-tests",
+    "criteria": [
+      {
+        "id": "image-schema-tests",
+        "requirementIds": [
+          "img-01",
+          "img-05"
+        ],
+        "question": "Does the test prove against a real database that migration 019 widens the entities type CHECK to 'image' while still rejecting an unknown type, creates image_embeddings with vector(3072), a NOT NULL dimensions column and cascade from entities, creates the partial sha256 index, and applies idempotently; and does it pin every IMAGE_* config default and one override each?",
+        "interfaces": [
+          "src/db/migrate.ts",
+          "src/types/entities.ts",
+          "src/config.ts",
+          "src/auth/key-service.ts"
+        ],
+        "testPaths": [
+          "tests/integration/image-schema.test.ts"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "facts": [
+    "Repository conventions: TypeScript on Node 22, tsconfig strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes + verbatimModuleSyntax with module/moduleResolution NodeNext, so EVERY relative import ends in .js. A missing .js is TS2835.",
+    "ESLint runs typescript-eslint recommendedTypeChecked with consistent-type-imports, no-floating-promises and require-await, plus no-unsafe-assignment/member-access/call/return. Pass a row type to pool.query<T>(...), narrow unknown values with typeof before use, and never pass an `any` through.",
+    "`exactOptionalPropertyTypes`: `key?: T` does not accept `T | undefined`; add optional keys conditionally and do not cast to dodge it.",
+    "sharp is the one new runtime dependency, installed outside the slices; import it as `import sharp from 'sharp'`. If it does not resolve, stop and report.",
+    "GOOGLE REQUEST SHAPE (settled for this slice; verify against https://ai.google.dev/api/embeddings with one live call only if credentials are available, otherwise keep the shape and report it as unverified): POST `${baseUrl}/models/${model}:embedContent` with header `x-goog-api-key: <apiKey>` and JSON body { content: { parts: [ { text } | { inlineData: { mimeType, data } } ] }, taskType: 'SEMANTIC_SIMILARITY', outputDimensionality: <dimensions> }; the vector is read from `.embedding.values` in the response and must be an array of numbers whose length equals `dimensions`.",
+    "NORMALIZATION (settled, defined exactly once): `sharp(buffer).rotate().resize({ width: IMAGE_INPUT_SIZE, height: IMAGE_INPUT_SIZE, fit: 'inside', withoutEnlargement: true }).toColorspace('srgb').jpeg({ quality: 85 }).toBuffer()`. It lives in image-providers.ts as an exported `normalizeImageForEmbedding(buffer, inputSizeToUse)`. The adapter calls it; nobody else does. Text queries are never normalized.",
+    "The worker transaction already exists: the claim query uses `FOR UPDATE SKIP LOCKED` inside BEGIN, the success path COMMITs, and the catch path ROLLBACKs and then updates the row through the pool with enrichment_status 'failed', enrichment_attempts + 1 and a truncated error message. Keep that shape; image rows go through the same commit and the same failure path.",
+    "The retry budget is fixed: max 3 attempts and a 5 minute backoff, expressed by `enrichment_attempts < 3 AND updated_at < now() - interval '5 minutes'` in the claim query. Do not change those numbers.",
+    "Image rows must never reach chunkText or extraction: they have content NULL and no extraction_status, and the image branch returns before the chunk insert and before the extraction queueing block.",
+    "image_embeddings already exists (slice image-schema) with columns entity_id, embedding vector(3072), provider, model, dimensions, embedded_at. The pinned dimension is 3072 and the configured value is IMAGE_EMBEDDING_DIMENSIONS; export a constant `IMAGE_EMBEDDING_PINNED_DIMENSIONS = 3072` from image-providers.ts and an `assertImageEmbeddingDimensions(dimensions)` helper that throws AppError(VALIDATION) when they differ.",
+    "The protected files listed in the slice brief must not be edited, including tests/integration/enrichment-worker.test.ts and tests/integration/queue-service.test.ts, which pin today's text enrichment behaviour. Do not edit files of other slices. Do not delete files.",
+    "The slice check runs `node changes/i-want-postgram-to-be-able-to-process-images/slice-check.mjs <files>`: Vitest on the listed test file, ESLint with --max-warnings=0 on the listed source files, and `tsc --noEmit -p tsconfig.json` for the whole project with errors inside the protected feature tests ignored. Call the run_checks tool before you finish and fix every ESLint and tsc error it reports. Do not create probe or helper scripts to run checks; use run_checks."
+  ],
+  "resources": [
+    {
+      "path": "src/services/enrichment-worker.ts",
+      "startLine": 19,
+      "endLine": 37,
+      "purpose": "PendingEntityRow (content must widen to string | null), PendingExtractionRow (must keep content: string) and contentHash, which takes a string."
+    },
+    {
+      "path": "src/services/enrichment-worker.ts",
+      "startLine": 43,
+      "endLine": 98,
+      "purpose": "EnrichmentWorkerOptions and its related option types, which gain the storage and image-provider options."
+    },
+    {
+      "path": "src/services/enrichment-worker.ts",
+      "startLine": 147,
+      "endLine": 177,
+      "purpose": "createEnrichmentWorker's start and hasPendingEnrichment, whose content IS NOT NULL predicate must also match image rows."
+    },
+    {
+      "path": "src/services/enrichment-worker.ts",
+      "startLine": 178,
+      "endLine": 330,
+      "purpose": "processNextEnrichmentEntity: claim query, chunking, success and failure paths the image branch must sit inside."
+    },
+    {
+      "path": "src/services/queue-service.ts",
+      "startLine": 54,
+      "endLine": 95,
+      "purpose": "getQueueStatus counts and its content IS NOT NULL predicate."
+    },
+    {
+      "path": "src/services/embeddings/providers.ts",
+      "startLine": 1,
+      "endLine": 70,
+      "purpose": "The EmbeddingProvider interface, provider config union, DEFAULT_EMBEDDING_TIMEOUT_MS and the embeddingDeadline helper the image provider mirrors."
+    },
+    {
+      "path": "src/services/embeddings/providers.ts",
+      "startLine": 255,
+      "endLine": 310,
+      "purpose": "The fetchImpl + AbortController + timed-out AppError pattern the Google adapter follows."
+    },
+    {
+      "path": "src/services/embedding-service.ts",
+      "startLine": 26,
+      "endLine": 52,
+      "purpose": "ActiveEmbeddingModel, the model shape the worker already resolves for text."
+    },
+    {
+      "path": "src/services/admin-maintenance-service.ts",
+      "startLine": 105,
+      "endLine": 130,
+      "purpose": "ENTITY_TYPES and requireEntityType: the maintenance scope set that gains 'image'."
+    },
+    {
+      "path": "src/services/admin-maintenance-service.ts",
+      "startLine": 283,
+      "endLine": 311,
+      "purpose": "buildReembedSelection, whose base predicate must select content-bearing or image rows."
+    },
+    {
+      "path": "src/transport/admin-maintenance.ts",
+      "startLine": 45,
+      "endLine": 70,
+      "purpose": "The admin maintenance entityTypeSchema and scope discriminated union."
+    },
+    {
+      "path": "tests/unit/embedding-service.test.ts",
+      "startLine": 1,
+      "endLine": 60,
+      "purpose": "How a fake provider and a stub Pool are built in unit tests, including the `as unknown as Pool` cast style."
+    }
+  ]
+}

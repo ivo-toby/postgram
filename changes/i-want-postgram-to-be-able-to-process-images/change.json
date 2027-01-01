@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "id": "i-want-postgram-to-be-able-to-process-images",
+  "proposal": "changes/i-want-postgram-to-be-able-to-process-images/proposal.md",
+  "design": "changes/i-want-postgram-to-be-able-to-process-images/design.md",
+  "specDeltas": [
+    "changes/i-want-postgram-to-be-able-to-process-images/deltas/image-memories.json"
+  ],
+  "slices": [
+    "changes/i-want-postgram-to-be-able-to-process-images/slices/image-schema/slice.json",
+    "changes/i-want-postgram-to-be-able-to-process-images/slices/image-upload/slice.json",
+    "changes/i-want-postgram-to-be-able-to-process-images/slices/image-enrich/slice.json",
+    "changes/i-want-postgram-to-be-able-to-process-images/slices/image-search/slice.json",
+    "changes/i-want-postgram-to-be-able-to-process-images/slices/image-backup/slice.json",
+    "changes/i-want-postgram-to-be-able-to-process-images/slices/image-api/slice.json",
+    "changes/i-want-postgram-to-be-able-to-process-images/slices/image-wiring/slice.json",
+    "changes/i-want-postgram-to-be-able-to-process-images/slices/image-docs/slice.json"
+  ],
+  "budget": {
+    "maxImplementationFiles": 8,
+    "maxSliceTestFiles": 1,
+    "maxCompiledContextBytes": 65536
+  },
+  "featureTests": [
+    "tests/contract/image-api.feature.test.ts",
+    "tests/contract/image-search.feature.test.ts",
+    "tests/integration/image-enrichment.feature.test.ts",
+    "tests/integration/image-backup.feature.test.ts"
+  ],
+  "featureChecks": "changes/i-want-postgram-to-be-able-to-process-images/feature-checks.json",
+  "integration": [
+    {
+      "id": "image-upload-api",
+      "requirementIds": [
+        "img-01",
+        "img-02",
+        "img-03",
+        "img-07",
+        "img-10",
+        "img-11",
+        "img-12"
+      ],
+      "entrypoints": [
+        "src/index.ts"
+      ],
+      "wiringSlice": "image-api",
+      "testPaths": [
+        "tests/contract/image-api.feature.test.ts"
+      ],
+      "checkIds": [
+        "image-feature"
+      ]
+    },
+    {
+      "id": "image-search-api",
+      "requirementIds": [
+        "img-06",
+        "img-10",
+        "img-12"
+      ],
+      "entrypoints": [
+        "src/index.ts"
+      ],
+      "wiringSlice": "image-api",
+      "testPaths": [
+        "tests/contract/image-search.feature.test.ts"
+      ],
+      "checkIds": [
+        "image-feature"
+      ]
+    },
+    {
+      "id": "image-enrichment",
+      "requirementIds": [
+        "img-04",
+        "img-05",
+        "img-11",
+        "img-12"
+      ],
+      "entrypoints": [
+        "src/index.ts"
+      ],
+      "wiringSlice": "image-wiring",
+      "testPaths": [
+        "tests/integration/image-enrichment.feature.test.ts"
+      ],
+      "checkIds": [
+        "image-feature"
+      ]
+    },
+    {
+      "id": "image-backup",
+      "requirementIds": [
+        "img-08",
+        "img-12"
+      ],
+      "entrypoints": [
+        "src/transport/admin-backups.ts",
+        "src/index.ts"
+      ],
+      "wiringSlice": "image-wiring",
+      "testPaths": [
+        "tests/integration/image-backup.feature.test.ts"
+      ],
+      "checkIds": [
+        "image-feature"
+      ]
+    }
+  ]
+}

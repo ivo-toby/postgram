@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "dependencyMounts": [
+    "node_modules"
+  ],
+  "checks": [
+    {
+      "id": "image-search-check",
+      "argv": [
+        "node",
+        "changes/i-want-postgram-to-be-able-to-process-images/slice-check.mjs",
+        "src/services/image-search-service.ts",
+        "src/services/search-service.ts",
+        "tests/unit/image-search.test.ts"
+      ],
+      "timeoutMs": 600000,
+      "criteria": [
+        "C1"
+      ],
+      "covers": [
+        "typecheck"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "image-backup",
+  "brief": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-backup/brief.md",
+  "context": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-backup/context.json",
+  "checks": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-backup/checks.json",
+  "implementationFiles": [
+    "src/services/admin-backup-service.ts"
+  ],
+  "sliceTests": [
+    "tests/unit/image-backup.test.ts"
+  ],
+  "protect": [
+    "tests/contract/admin-backups-api.test.ts",
+    "src/db/migrate.ts"
+  ],
+  "interfaces": [
+    "src/services/admin-backup-service.ts",
+    "src/transport/admin-backups.ts"
+  ],
+  "dependsOn": [
+    "image-schema",
+    "image-upload"
+  ],
+  "budget": {
+    "maxImplementationFiles": null,
+    "maxSliceTestFiles": null,
+    "maxCompiledContextBytes": null
+  },
+  "openDecisions": [],
+  "testReview": {
+    "schemaVersion": 1,
+    "workflow": "slice-tests",
+    "criteria": [
+      {
+        "id": "image-backup-tests",
+        "requirementIds": [
+          "img-08"
+        ],
+        "question": "Does the test prove that an archive carries the image tree with its manifest entry and tar operand, that restore round-trips those bytes into the storage dir, that a tree over IMAGE_RESTORE_MAX_BYTES and any unsafe member path are refused before extraction, and that an archive whose TOC lacks image_embeddings still validates as an old archive while a new one is restored?",
+        "interfaces": [
+          "src/services/admin-backup-service.ts",
+          "src/transport/admin-backups.ts"
+        ],
+        "testPaths": [
+          "tests/unit/image-backup.test.ts"
+        ]
+      }
+    ]
+  }
+}

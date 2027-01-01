@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "facts": [
+    "Repository conventions: TypeScript on Node 22, tsconfig strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes + verbatimModuleSyntax with module/moduleResolution NodeNext, so EVERY relative import ends in .js. A missing .js is TS2835.",
+    "ESLint runs typescript-eslint recommendedTypeChecked with consistent-type-imports, no-floating-promises and require-await, plus no-unsafe-assignment/member-access/call/return. Pass a row type to pool.query<T>(...).",
+    "`exactOptionalPropertyTypes`: `key?: T` does not accept `T | undefined`; add optional keys conditionally and do not cast to dodge it.",
+    "Interfaces from earlier slices: createFsImageStorage(root) from src/services/image-storage.js; createImageEmbeddingProvider({ provider, model, dimensions, baseUrl, apiKey, inputSize, timeoutMs }) and assertImageEmbeddingDimensions(dimensions) from src/services/embeddings/image-providers.js; createEnrichmentWorker accepts imageStorage and imageEmbeddingProvider; createApp accepts imageStorage, imageEmbeddingProvider and imageMaxBytes; createAdminBackupArchive accepts imageStorageDir, prepareAdminBackupRestore accepts imageRestoreMaxBytes and stageAdminBackupRestore accepts imageStorageDir, all optional.",
+    "STARTUP ORDER (constraint): the existing startup errors come first. tests/integration/startup-bootstrap.test.ts starts the server without OPENAI_API_KEY and expects the OpenAI message, so the image block goes after the text-embedding setup and identity check, never next to loadConfig.",
+    "The line numbers of the src/index.ts excerpt predate the image-api slice, which added lines above startServer. Locate the insertion point by the code (the `if (mismatch)` block and the createEnrichmentWorker call), not by number.",
+    "The protected files listed in the slice brief must not be edited, including tests/integration/startup-bootstrap.test.ts and tests/contract/admin-backups-api.test.ts. Do not edit files of other slices. Do not delete files.",
+    "The slice check runs `node changes/i-want-postgram-to-be-able-to-process-images/slice-check.mjs <files>`: Vitest on the listed test files, ESLint with --max-warnings=0 on the listed files, and `tsc --noEmit -p tsconfig.json` for the whole project with errors inside the protected feature tests ignored. Call the run_checks tool before you finish and fix every ESLint and tsc error it reports. Docker may be unreachable in the sandbox, in which case a Docker-backed test is reported SKIPPED, never passed; the controller runs it on the host. Do not create probe or helper scripts to run checks; use run_checks."
+  ],
+  "resources": [
+    {
+      "path": "src/index.ts",
+      "startLine": 372,
+      "endLine": 630,
+      "purpose": "startServer: the image block goes directly after the `if (mismatch)` block that follows ensureEmbeddingIdentityAgreement and before createEnrichmentWorker; the worker options and the createApp call further down gain the image instances."
+    },
+    {
+      "path": "src/transport/admin-backups.ts",
+      "startLine": 44,
+      "endLine": 56,
+      "purpose": "AdminBackupRouteOptions, which gains imageStorageDir."
+    },
+    {
+      "path": "src/transport/admin-backups.ts",
+      "startLine": 276,
+      "endLine": 301,
+      "purpose": "The download handler's createAdminBackupArchive call, which gains imageStorageDir."
+    },
+    {
+      "path": "src/transport/admin-backups.ts",
+      "startLine": 336,
+      "endLine": 447,
+      "purpose": "The restore-validate handler with its response (prepareAdminBackupRestore gains imageRestoreMaxBytes) and the restore-stage handler, whose stageAdminBackupRestore call gains imageStorageDir."
+    },
+    {
+      "path": "tests/integration/startup-bootstrap.test.ts",
+      "startLine": 65,
+      "endLine": 91,
+      "purpose": "The startup-order behaviour that must stay green."
+    }
+  ]
+}

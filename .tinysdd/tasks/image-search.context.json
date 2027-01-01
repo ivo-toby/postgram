@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "facts": [
+    "Repository conventions: TypeScript on Node 22, tsconfig strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes + verbatimModuleSyntax with module/moduleResolution NodeNext, so EVERY relative import ends in .js. A missing .js is TS2835.",
+    "ESLint runs typescript-eslint recommendedTypeChecked with consistent-type-imports, no-floating-promises and require-await, plus no-unsafe-assignment/member-access/call/return. Pass a row type to pool.query<T>(...), narrow unknown values with typeof before use, and turn a pg numeric column (returned as a string in some cases) into a number with Number(...) only after a typeof/number check.",
+    "`exactOptionalPropertyTypes`: `key?: T` does not accept `T | undefined`; add optional keys conditionally.",
+    "neverthrow is ^8.2.0: a service returns ServiceResult<T> (a ResultAsync from ../types/common.js) built as `ResultAsync.fromPromise((async () => { ... })(), (error) => toAppError(error, 'message'))`; throw an AppError inside to fail, and copy the private toAppError helper from src/services/search-service.ts.",
+    "IMPORT DIRECTION (constraint): search-service.ts may import image-search-service.ts, never the reverse for values. A type-only `import type { SearchResult } from './search-service.js'` is allowed in image-search-service.ts (it is erased under verbatimModuleSyntax); only value imports in that direction are forbidden. Anything both need (the RRF constant, the recency math) is exported by image-search-service.ts and imported by search-service.ts. A cycle breaks module initialisation.",
+    "SCORE SCALE (settled): a single-branch text hit scores 1/(60+1) ≈ 0.01639 before recency; an image lane hit is scored 1/(60+rank) × (1 + recencyWeight × 0.5^(ageDays/30)) with RRF constant 60, the request's recencyWeight (default 0.1) and the same 30-day half-life the text lane uses (RECENCY_HALF_LIFE_DAYS in search-service.ts). That keeps image hits on the same scale as a text single-branch hit; a weak image match must still be filtered by the cosine threshold before scoring.",
+    "THRESHOLD (settled): the effective image threshold is `input.threshold ?? options.defaultThreshold ?? 0.35`, the same expression searchEntities uses, and it is applied in SQL so sub-threshold rows never reach the merge.",
+    "FILTERS (settled): visibility = ANY(auth.allowedVisibility), owner through ownerSqlCondition('e.owner', '$n'), tags with `e.tags @> $n`, archived rows excluded unless includeArchived, and `e.type = 'image'` always. Image entities are never session-scoped memories, so scopedMemoryVisibilitySql does not apply to the image lane; say so in a comment.",
+    "checkTypeAccess(auth, 'image') must run before the image lane, so a key whose allowedTypes excludes image gets FORBIDDEN instead of silent empty results. auth.allowedTypes === null means unrestricted.",
+    "image_embeddings already exists with columns entity_id, embedding vector(3072), provider, model, dimensions, embedded_at (slice image-schema), and the pinned dimension is 3072. Rows whose dimensions differ from the configured value must be invisible: filter `ie.dimensions = $n`.",
+    "image-search-service.ts consumes the provider and storage contracts from earlier slices: ImageEmbeddingProvider.embedImage/embedQuery, ImageStorage.get, imageFileKey(entityId, contentType) and resolveImageContentType(declaredType, bytes) plus decodeImageUpload(base64, maxBytes) from image-service.ts. Do not re-implement sniffing, key derivation or base64 decoding.",
+    "The image lane reads the original bytes from storage only when includeBytes is true; otherwise it never touches the filesystem.",
+    "The protected files listed in the slice brief must not be edited, including tests/unit/search-scoring.test.ts and tests/integration/search-service.test.ts, which pin today's text ranking. Do not edit files of other slices. Do not delete files.",
+    "The slice check runs `node changes/i-want-postgram-to-be-able-to-process-images/slice-check.mjs <files>`: Vitest on the listed test file, ESLint with --max-warnings=0 on the listed source files, and `tsc --noEmit -p tsconfig.json` for the whole project with errors inside the protected feature tests ignored. Call the run_checks tool before you finish and fix every ESLint and tsc error it reports. Do not create probe or helper scripts to run checks; use run_checks."
+  ],
+  "resources": [
+    {
+      "path": "src/services/search-service.ts",
+      "startLine": 55,
+      "endLine": 110,
+      "purpose": "SearchResult, SearchInput and SearchOptions: the shapes that gain includeBytes and the injected image lane."
+    },
+    {
+      "path": "src/services/search-service.ts",
+      "startLine": 111,
+      "endLine": 141,
+      "purpose": "toAppError and the private mapEntity whose field mapping image-search-service.ts repeats in its own copy."
+    },
+    {
+      "path": "src/types/entities.ts",
+      "startLine": 1,
+      "endLine": 40,
+      "purpose": "EntityType, Visibility and the Entity shape the image hits must carry."
+    },
+    {
+      "path": "src/services/search-service.ts",
+      "startLine": 190,
+      "endLine": 250,
+      "purpose": "RRF_K, RECENCY_HALF_LIFE_DAYS, SearchContext and hybridEntityFilterConditions (the filter expression the image query mirrors)."
+    },
+    {
+      "path": "src/services/search-service.ts",
+      "startLine": 825,
+      "endLine": 845,
+      "purpose": "The exact text score formula: 1/(RRF_K+rank) sum times the 30-day recency factor, and the threshold_pass gate."
+    },
+    {
+      "path": "src/services/search-service.ts",
+      "startLine": 1183,
+      "endLine": 1250,
+      "purpose": "searchEntities head: threshold resolution, limit, now, the query embedding call and the point where the lane results are produced."
+    },
+    {
+      "path": "src/services/search-service.ts",
+      "startLine": 1350,
+      "endLine": 1380,
+      "purpose": "Where results leave searchEntities, the place the image lane results are merged into."
+    },
+    {
+      "path": "src/services/owner-filter.ts",
+      "startLine": 1,
+      "endLine": 28,
+      "purpose": "ownerSqlCondition and matchesOwnerFilter."
+    },
+    {
+      "path": "src/services/embedding-service.ts",
+      "startLine": 160,
+      "endLine": 185,
+      "purpose": "vectorToSql: the `[a,b,c]` text form every pgvector parameter uses."
+    },
+    {
+      "path": "src/auth/key-service.ts",
+      "startLine": 113,
+      "endLine": 145,
+      "purpose": "requireScope, checkTypeAccess and checkVisibilityAccess."
+    },
+    {
+      "path": "src/config.ts",
+      "startLine": 197,
+      "endLine": 203,
+      "purpose": "SEARCH_DEFAULT_THRESHOLD, the default the image lane shares."
+    },
+    {
+      "path": "tests/unit/search-scoring.test.ts",
+      "startLine": 1,
+      "endLine": 162,
+      "purpose": "Unit-test style for search ranking (auth context, fabricated search rows) and the stubs to copy for the searchEntities cases: makePool (the SQL markers a stub pool must answer, including connect) and makeEmbeddingService."
+    }
+  ]
+}

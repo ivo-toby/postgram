@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "image-upload",
+  "brief": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-upload/brief.md",
+  "context": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-upload/context.json",
+  "checks": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-upload/checks.json",
+  "implementationFiles": [
+    "src/services/image-storage.ts",
+    "src/services/image-service.ts",
+    "src/services/entity-service.ts"
+  ],
+  "sliceTests": [
+    "tests/unit/image-upload.test.ts"
+  ],
+  "protect": [
+    "src/auth/key-service.ts",
+    "src/util/errors.ts",
+    "src/types/common.ts",
+    "tests/integration/entity-service.test.ts",
+    "tests/contract/rest-api.test.ts"
+  ],
+  "interfaces": [
+    "src/services/entity-service.ts",
+    "src/auth/key-service.ts",
+    "src/types/common.ts",
+    "src/util/errors.ts",
+    "src/types/entities.ts"
+  ],
+  "dependsOn": [
+    "image-schema"
+  ],
+  "budget": {
+    "maxImplementationFiles": null,
+    "maxSliceTestFiles": null,
+    "maxCompiledContextBytes": null
+  },
+  "openDecisions": [],
+  "testReview": {
+    "schemaVersion": 1,
+    "workflow": "slice-tests",
+    "criteria": [
+      {
+        "id": "image-upload-tests",
+        "requirementIds": [
+          "img-02",
+          "img-03",
+          "img-11"
+        ],
+        "question": "Does the test pin the upload validation order and every rejection (malformed base64, empty, over the byte cap, unsupported declared type, magic-byte mismatch, undecodable bytes) before any write, the fs storage contract (key derived from the entity id and sniffed type, 0700 root, round-trip, traversal key rejected, delete of a missing key harmless), and the image rules of updateEntity (content rejected, enrichment_status kept, client metadata.image stripped)?",
+        "interfaces": [
+          "src/services/entity-service.ts",
+          "src/auth/key-service.ts",
+          "src/types/common.ts",
+          "src/util/errors.ts",
+          "src/types/entities.ts"
+        ],
+        "testPaths": [
+          "tests/unit/image-upload.test.ts"
+        ]
+      }
+    ]
+  }
+}

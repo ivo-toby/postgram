@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "facts": [
+    "Repository conventions: TypeScript on Node 22, tsconfig strict + noUncheckedIndexedAccess + exactOptionalPropertyTypes + verbatimModuleSyntax with module/moduleResolution NodeNext, so EVERY relative import ends in .js (for example `import { loadConfig } from '../../src/config.js'`). A missing .js is TS2835.",
+    "ESLint runs typescript-eslint recommendedTypeChecked on src/**/*.ts and tests/**/*.ts with the extra rules consistent-type-imports (use `import type` for type-only imports), no-floating-promises and require-await. Do not leave an unawaited promise, and do not mark a function async unless it awaits something.",
+    "`exactOptionalPropertyTypes` means `key?: T` does not accept `T | undefined`; add a key only when its value is defined.",
+    "Migrations are immutable once applied: src/db/migrate.ts records each filename in schema_migrations and skips it forever. Never edit 001_initial_schema.sql or any other existing migration; add one new file whose name matches /^\\d+_.+\\.sql$/ and whose number is next in order after 018_workspace_tracking.sql.",
+    "Entities' type constraint is the inline column CHECK from 001_initial_schema.sql line 39, so PostgreSQL named it entities_type_check. It must be dropped and re-added in the new migration; an existing row with a type outside the new list would make the ADD CONSTRAINT fail, and no such row can exist today.",
+    "chunks.embedding is vector(1536) with an HNSW cosine index. Image vectors must NOT go into chunks: image_embeddings is its own table, pinned to vector(3072). pgvector's HNSW refuses more than 2000 dimensions on a plain vector column, so image_embeddings gets no ANN index in this change.",
+    "IMAGE_EMBEDDING_DIMENSIONS default (3072) must equal the vector(N) pin in the migration. A later dimension change requires a new migration, so both values are settled here.",
+    "config.ts style: every optional env value goes through the file's emptyToUndefined/optionalString preprocess helpers so a blank string behaves like unset; numeric values use z.coerce.number().int().positive() with .default(...). Load-time validation must stay backwards compatible: existing tests call loadConfig with only DATABASE_URL, so no new key may be mandatory.",
+    "A required-when-configured secret is NOT enforced in config.ts: OPENAI_API_KEY is optional here and checked by buildEmbeddingProviderConfig in src/index.ts. IMAGE_EMBEDDING_API_KEY follows that posture and stays optional in the schema.",
+    "Tests use vitest ^3.2.4 (describe/it/expect from 'vitest'). A database test imports createTestDatabase/resetTestDatabase from tests/helpers/postgres.js: a pgvector/pgvector:pg17 testcontainer with runMigrations applied, so a new migration is exercised automatically. Call resetTestDatabase in beforeEach and close the database in afterAll.",
+    "The protected files listed in the slice brief must not be edited. Do not edit files of other slices. Do not delete files.",
+    "The slice check runs `node changes/i-want-postgram-to-be-able-to-process-images/slice-check.mjs <files>`: Vitest on the listed test file, ESLint with --max-warnings=0 on the listed source files, and `tsc --noEmit -p tsconfig.json` for the whole project with errors inside the protected feature tests ignored. Call the run_checks tool before you finish and fix every ESLint and tsc error it reports. Docker may be unreachable in the sandbox, in which case a database test is reported SKIPPED, never passed; the controller runs it on the host. Do not create probe or helper scripts to run checks; use run_checks."
+  ],
+  "resources": [
+    {
+      "path": "src/db/migrations/001_initial_schema.sql",
+      "startLine": 37,
+      "endLine": 74,
+      "purpose": "entities table with the inline type CHECK, and chunks with vector(1536) plus its HNSW index, which the new migration restates and must not absorb image vectors."
+    },
+    {
+      "path": "src/db/migrate.ts",
+      "startLine": 15,
+      "endLine": 58,
+      "purpose": "runMigrations: filename pattern, sorted order, one transaction per file, and the schema_migrations skip that makes an applied migration immutable."
+    },
+    {
+      "path": "src/db/migrations/018_workspace_tracking.sql",
+      "startLine": 1,
+      "endLine": 30,
+      "purpose": "Style of the newest migration: header comment, CREATE TABLE with uuid primary keys and timestamptz defaults."
+    },
+    {
+      "path": "src/types/entities.ts",
+      "startLine": 1,
+      "endLine": 10,
+      "purpose": "EntityType union that gains 'image'."
+    },
+    {
+      "path": "src/config.ts",
+      "startLine": 1,
+      "endLine": 13,
+      "purpose": "emptyToUndefined and optionalString helpers every new IMAGE_* key must reuse."
+    },
+    {
+      "path": "src/config.ts",
+      "startLine": 195,
+      "endLine": 253,
+      "purpose": "Where the new keys go: the EMBEDDING_* block, the superRefine block and the exported AppConfig/loadConfig."
+    },
+    {
+      "path": "src/auth/key-service.ts",
+      "startLine": 113,
+      "endLine": 145,
+      "purpose": "checkTypeAccess reads EntityType, so widening the union is what lets a key carry 'image'."
+    },
+    {
+      "path": "tests/helpers/postgres.ts",
+      "startLine": 33,
+      "endLine": 67,
+      "purpose": "createTestDatabase: the container plus runMigrations the slice test uses."
+    },
+    {
+      "path": "tests/unit/config.test.ts",
+      "startLine": 1,
+      "endLine": 45,
+      "purpose": "Config test style: baseEnv helper, default/override/blank-string/invalid assertions."
+    }
+  ]
+}

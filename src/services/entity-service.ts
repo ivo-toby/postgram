@@ -1,5 +1,6 @@
 import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
+import type { Logger } from 'pino';
 
 import {
   checkEntityAccess,
@@ -33,6 +34,8 @@ import {
   type MemoryRole,
   type SessionContextInput
 } from './memory-role-service.js';
+import { imageFileKey } from './image-storage.js';
+import type { ImageStorage } from './image-storage.js';
 
 type EntityRow = {
   id: string;
@@ -93,6 +96,11 @@ export type BulkArchiveEntitiesInput = {
 export type BulkArchiveEntitiesResult = {
   archived: Array<{ id: string }>;
   failed: Array<{ id: string; code: string; message: string }>;
+};
+
+export type EntityDeleteOptions = {
+  imageStorage?: ImageStorage | undefined;
+  logger?: Pick<Logger, 'warn'> | undefined;
 };
 
 function toAppError(error: unknown, fallbackMessage: string): AppError {
@@ -161,7 +169,8 @@ function assertEntityAccess(
 async function archiveEntityForDelete(
   pool: Pool,
   auth: AuthContext,
-  id: string
+  id: string,
+  options: EntityDeleteOptions = {}
 ): Promise<void> {
   requireScope(auth, 'delete');
 
@@ -195,6 +204,31 @@ async function archiveEntityForDelete(
       type: existing.type
     }
   });
+
+  if (existing.type === 'image' && options.imageStorage) {
+    const imageMeta: unknown = existing.metadata['image'];
+    const contentType =
+      typeof imageMeta === 'object' && imageMeta !== null
+        ? (imageMeta as { contentType?: unknown }).contentType
+        : undefined;
+    if (typeof contentType !== 'string') {
+      return;
+    }
+
+    const key = imageFileKey(id, contentType);
+    if (key === null) {
+      return;
+    }
+
+    try {
+      await options.imageStorage.delete(key);
+    } catch (err) {
+      options.logger?.warn(
+        { err, entityId: id, key },
+        'image file delete failed'
+      );
+    }
+  }
 }
 
 export function storeEntity(
@@ -204,6 +238,13 @@ export function storeEntity(
 ): ServiceResult<Entity> {
   return ResultAsync.fromPromise(
     (async () => {
+      if (input.type === 'image') {
+        throw new AppError(
+          ErrorCode.VALIDATION,
+          'image entities are created with store_image (POST /api/images), not store'
+        );
+      }
+
       requireScope(auth, 'write');
       checkTypeAccess(auth, input.type);
       checkVisibilityAccess(auth, input.visibility ?? 'shared');
@@ -344,16 +385,27 @@ export function updateEntity(
         });
       }
 
+      if (existing.type === 'image' && input.content !== undefined) {
+        throw new AppError(
+          ErrorCode.VALIDATION,
+          'image entities cannot carry content'
+        );
+      }
+
       const nextContent =
         input.content === undefined ? existing.content : input.content;
       const contentChanged =
         input.content !== undefined && input.content !== existing.content;
-      const nextMetadata = input.metadata
-        ? {
-            ...existing.metadata,
-            ...input.metadata
-          }
-        : existing.metadata;
+
+      let nextMetadata = existing.metadata;
+      if (input.metadata) {
+        const clientMetadata: Record<string, unknown> = { ...input.metadata };
+        if (existing.type === 'image') {
+          // The server-owned metadata.image block must survive client edits.
+          delete clientMetadata['image'];
+        }
+        nextMetadata = { ...existing.metadata, ...clientMetadata };
+      }
 
       const client = await pool.connect();
       let updatedRow: EntityRow | undefined;
@@ -382,11 +434,13 @@ export function updateEntity(
             nextContent ?? null,
             nextVisibility,
             input.status === undefined ? existing.status : input.status,
-            hasContent(nextContent)
-              ? contentChanged
-                ? 'pending'
-                : existing.enrichmentStatus
-              : null,
+            existing.type === 'image'
+              ? existing.enrichmentStatus
+              : hasContent(nextContent)
+                ? contentChanged
+                  ? 'pending'
+                  : existing.enrichmentStatus
+                : null,
             input.tags ?? existing.tags,
             input.source === undefined ? existing.source : input.source,
             nextMetadata,
@@ -448,11 +502,12 @@ export function updateEntity(
 export function softDeleteEntity(
   pool: Pool,
   auth: AuthContext,
-  id: string
+  id: string,
+  options: EntityDeleteOptions = {}
 ): ServiceResult<{ id: string; deleted: true }> {
   return ResultAsync.fromPromise(
     (async () => {
-      await archiveEntityForDelete(pool, auth, id);
+      await archiveEntityForDelete(pool, auth, id, options);
 
       return {
         id,
@@ -466,7 +521,8 @@ export function softDeleteEntity(
 export function bulkArchiveEntities(
   pool: Pool,
   auth: AuthContext,
-  input: BulkArchiveEntitiesInput
+  input: BulkArchiveEntitiesInput,
+  options: EntityDeleteOptions = {}
 ): ServiceResult<BulkArchiveEntitiesResult> {
   return ResultAsync.fromPromise(
     (async () => {
@@ -483,7 +539,7 @@ export function bulkArchiveEntities(
         seen.add(id);
 
         try {
-          await archiveEntityForDelete(pool, auth, id);
+          await archiveEntityForDelete(pool, auth, id, options);
           archived.push({ id });
         } catch (error) {
           const appError = toAppError(error, 'Failed to archive entity');

@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "image-api",
+  "brief": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-api/brief.md",
+  "context": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-api/context.json",
+  "checks": "changes/i-want-postgram-to-be-able-to-process-images/slices/image-api/checks.json",
+  "implementationFiles": [
+    "src/transport/rest.ts",
+    "src/transport/mcp.ts",
+    "src/util/search-output.ts",
+    "src/transport/admin.ts",
+    "src/index.ts"
+  ],
+  "sliceTests": [
+    "tests/contract/image-transport.test.ts"
+  ],
+  "protect": [
+    "src/auth/key-service.ts",
+    "src/util/errors.ts",
+    "tests/contract/rest-api.test.ts",
+    "tests/contract/mcp-tools.test.ts",
+    "tests/unit/search-output.test.ts"
+  ],
+  "interfaces": [
+    "src/transport/rest.ts",
+    "src/transport/mcp.ts",
+    "src/util/search-output.ts",
+    "src/transport/admin.ts",
+    "src/index.ts"
+  ],
+  "dependsOn": [
+    "image-upload",
+    "image-enrich",
+    "image-search"
+  ],
+  "budget": {
+    "maxImplementationFiles": null,
+    "maxSliceTestFiles": null,
+    "maxCompiledContextBytes": null
+  },
+  "openDecisions": [],
+  "testReview": {
+    "schemaVersion": 1,
+    "workflow": "slice-tests",
+    "criteria": [
+      {
+        "id": "image-transport-tests",
+        "requirementIds": [
+          "img-07",
+          "img-10",
+          "img-12"
+        ],
+        "question": "Does the test prove through the real app entrypoint that a malformed image request is rejected with a validation status, that the bytes route round-trips the stored file with its content type and security headers and answers 404 otherwise, that include_bytes is off by default and on when requested, that compact search output keeps the image block, and that a key or route without the right access is refused?",
+        "interfaces": [
+          "src/transport/rest.ts",
+          "src/transport/mcp.ts",
+          "src/util/search-output.ts",
+          "src/transport/admin.ts",
+          "src/index.ts"
+        ],
+        "testPaths": [
+          "tests/contract/image-transport.test.ts"
+        ]
+      }
+    ]
+  }
+}

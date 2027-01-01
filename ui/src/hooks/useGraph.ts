@@ -69,6 +69,19 @@ function createGraphStore() {
     addNeighbours: addNodes,
     addEdges,
 
+    /** Replaces the drawn edges of one node with the given ones. */
+    syncEdges(id: string, edges: Edge[]) {
+      if (!graph.hasNode(id)) return;
+      const current = new Set(edges.map(edge => edge.id));
+      for (const key of graph.edges(id).filter(drawn => !current.has(drawn))) {
+        const other = graph.opposite(id, key);
+        graph.dropEdge(key);
+        updateSize(other);
+      }
+      updateSize(id);
+      addEdges(edges);
+    },
+
     addHubs(hubs: GraphHub[]) {
       addNodes(hubs);
       for (const hub of hubs) {

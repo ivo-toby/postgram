@@ -263,8 +263,13 @@ export function useSigma(
   const freezeBounds = useCallback((frozen: boolean) => {
     const sigma = sigmaRef.current;
     if (!sigma) return;
-    if (!frozen) sigma.setCustomBBox(null);
-    else if (!sigma.getCustomBBox()) sigma.setCustomBBox(sigma.getBBox());
+    if (frozen) {
+      if (!sigma.getCustomBBox()) sigma.setCustomBBox(sigma.getBBox());
+    } else if (sigma.getCustomBBox()) {
+      sigma.setCustomBBox(null);
+      // The camera was placed for the frozen bounds.
+      void sigma.getCamera().animatedReset({ duration: 300 });
+    }
   }, []);
 
   /** Moves the camera to show the whole graph while the bounds are frozen. */

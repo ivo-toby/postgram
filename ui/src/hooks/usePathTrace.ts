@@ -4,12 +4,6 @@ import type { GraphPath } from '../lib/types.ts';
 
 export const PATH_MAX_DEPTH = 6;
 
-/**
- * The server enumerates every route up to `max_depth`, which gets slow fast on
- * a dense graph. Going deeper only when needed keeps short paths quick.
- */
-const DEPTH_STEPS = [3, 4, 5, PATH_MAX_DEPTH];
-
 export type PathTrace =
   | { status: 'idle' }
   | { status: 'loading' }
@@ -31,16 +25,10 @@ export function usePathTrace(api: ApiClient) {
     const request = ++requestRef.current;
     setTrace({ status: 'loading' });
     try {
-      for (const max_depth of DEPTH_STEPS) {
-        const path = await api.getGraphPath(from, to, { max_depth });
-        if (request !== requestRef.current) return null;
-        if (path.found) {
-          setTrace({ status: 'found', path });
-          return path;
-        }
-      }
-      setTrace({ status: 'none' });
-      return null;
+      const path = await api.getGraphPath(from, to, { max_depth: PATH_MAX_DEPTH });
+      if (request !== requestRef.current) return null;
+      setTrace(path.found ? { status: 'found', path } : { status: 'none' });
+      return path.found ? path : null;
     } catch (error) {
       if (request === requestRef.current) {
         setTrace({ status: 'error', message: error instanceof Error ? error.message : 'Path lookup failed' });

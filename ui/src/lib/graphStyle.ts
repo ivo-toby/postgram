@@ -41,9 +41,14 @@ export function pulseStrength(ageMs: number): number {
 
 type Attrs = Record<string, unknown>;
 
+/** A focused node that is not loaded must not dim everything else. */
+function loadedFocus(graph: Graph, { focusId }: GraphStyleState): string | null {
+  return focusId && graph.hasNode(focusId) ? focusId : null;
+}
+
 export function styleNode(graph: Graph, state: GraphStyleState, id: string, attrs: Attrs): Attrs {
   const { path, hoveredId, pulses } = state;
-  const focusId = state.focusId && graph.hasNode(state.focusId) ? state.focusId : null;
+  const focusId = loadedFocus(graph, state);
   let { color, size, hidden } = attrs as { color: string; size: number; hidden: boolean };
   const style: Attrs = { ...attrs };
   let lit = true;
@@ -84,15 +89,16 @@ export function styleNode(graph: Graph, state: GraphStyleState, id: string, attr
   return { ...style, color, size, hidden };
 }
 
-export function styleEdge(state: GraphStyleState, source: string, target: string, attrs: Attrs): Attrs {
+export function styleEdge(graph: Graph, state: GraphStyleState, source: string, target: string, attrs: Attrs): Attrs {
   if (state.path) {
     if (state.path.pairs.has(pairKey(source, target))) {
       return { ...attrs, color: PATH_COLOR, size: 4, hidden: false, zIndex: 2 };
     }
     return { ...attrs, color: dimColor(attrs.color as string), zIndex: 0 };
   }
-  if (state.focusId) {
-    if (source === state.focusId || target === state.focusId) {
+  const focusId = loadedFocus(graph, state);
+  if (focusId) {
+    if (source === focusId || target === focusId) {
       return { ...attrs, color: FOCUS_EDGE_COLOR, zIndex: 1 };
     }
     return { ...attrs, color: dimColor(attrs.color as string), zIndex: 0 };

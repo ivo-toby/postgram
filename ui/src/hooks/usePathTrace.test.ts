@@ -13,12 +13,9 @@ function setup(getGraphPath: (from: string, to: string, params: { max_depth: num
 }
 
 describe('usePathTrace', () => {
-  it('searches deeper only until a path turns up', async () => {
-    const getGraphPath = vi.fn((_f: string, _t: string, { max_depth }: { max_depth: number }) =>
-      Promise.resolve(max_depth >= 4 ? found('x') : none));
-    const result = setup(getGraphPath);
-    await act(async () => { await result.current.run('a', 'b'); });
-    expect(getGraphPath.mock.calls.map(call => call[2].max_depth)).toEqual([3, 4]);
+  it('returns the path it found', async () => {
+    const result = setup(() => Promise.resolve(found('x')));
+    await act(async () => { expect(await result.current.run('a', 'b')).toEqual(found('x')); });
     expect(result.current.trace).toEqual({ status: 'found', path: found('x') });
   });
 
@@ -26,7 +23,8 @@ describe('usePathTrace', () => {
     const getGraphPath = vi.fn(() => Promise.resolve(none));
     const result = setup(getGraphPath);
     await act(async () => { await result.current.run('a', 'b'); });
-    expect(getGraphPath).toHaveBeenLastCalledWith('a', 'b', { max_depth: 6 });
+    expect(getGraphPath).toHaveBeenCalledTimes(1);
+    expect(getGraphPath).toHaveBeenCalledWith('a', 'b', { max_depth: 6 });
     expect(result.current.trace.status).toBe('none');
 
     getGraphPath.mockRejectedValueOnce(new Error('boom'));

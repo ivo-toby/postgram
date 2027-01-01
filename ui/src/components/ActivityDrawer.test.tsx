@@ -30,6 +30,12 @@ describe('ActivityDrawer', () => {
     expect(screen.getAllByRole('button')).toHaveLength(1);
   });
 
+  it('names a workspace without linking to it', () => {
+    render(<ActivityDrawer feed={feed([{ ...entry, operation: 'workspace_create', entity_type: null, details: {} }])} getLabel={() => null} onOpenEntity={vi.fn()} />);
+    expect(screen.getByText('workspace aaaaaaaa')).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+  });
+
   it('remembers that it was collapsed', async () => {
     const props = { feed: feed([entry]), getLabel: () => null, onOpenEntity: vi.fn() };
     const { unmount } = render(<ActivityDrawer {...props} />);

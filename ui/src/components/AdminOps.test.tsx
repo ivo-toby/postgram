@@ -456,6 +456,30 @@ describe('Admin operations dashboard', () => {
     expect(within(form).getByLabelText('Allowed tags (comma-separated)')).toHaveValue('');
   });
 
+  it('refuses a tag list without tags instead of creating an unlimited key', async () => {
+    const user = userEvent.setup();
+    const created: unknown[] = [];
+    mockFetch([
+      ...activeSessionRoutes(),
+      ...adminOpsRoutes(),
+      {
+        path: '/admin/api/keys',
+        method: 'POST',
+        body: {},
+        assert: init => { created.push(init.body); },
+      },
+    ]);
+
+    render(<AdminAuth />);
+    const form = await screen.findByRole('form', { name: 'Create API key' });
+    await user.type(within(form).getByLabelText('API key name'), 'admin-alpha');
+    await user.type(within(form).getByLabelText('Allowed tags (comma-separated)'), ' , ');
+    await user.click(within(form).getByRole('button', { name: 'Create key' }));
+
+    expect(await screen.findByText(/Enter at least one tag/)).toBeInTheDocument();
+    expect(created).toEqual([]);
+  });
+
   it('uses the existing step-up flow when key creation requires recent admin step-up', async () => {
     const user = userEvent.setup();
     mockFetch([

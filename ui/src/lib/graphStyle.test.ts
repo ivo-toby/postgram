@@ -13,7 +13,7 @@ function setup(state: Partial<GraphStyleState>) {
   const full: GraphStyleState = { focusId: null, path: null, hoveredId: null, pulses: new Map(), ...state };
   return {
     node: (id: string, over = {}) => styleNode(graph, full, id, { ...attrs, ...over }),
-    edge: (s: string, t: string) => styleEdge(full, s, t, { color: '#ff0000', size: 1, hidden: false }),
+    edge: (s: string, t: string) => styleEdge(graph, full, s, t, { color: '#ff0000', size: 1, hidden: false }),
   };
 }
 
@@ -33,7 +33,9 @@ describe('graph highlighting', () => {
   });
 
   it('does not dim everything when the focused node is not loaded', () => {
-    expect(setup({ focusId: 'missing' }).node('a').color).toBe('#ff0000');
+    const style = setup({ focusId: 'missing' });
+    expect(style.node('a').color).toBe('#ff0000');
+    expect(style.edge('b', 'a').color).toBe('#ff0000');
   });
 
   it('gives a path precedence over focus and reveals filtered path nodes', () => {

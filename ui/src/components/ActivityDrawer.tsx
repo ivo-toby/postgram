@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ActivityFeed, ActivityStatus } from '../hooks/useActivityStream.ts';
-import { edgeTargetId } from '../lib/activity.ts';
+import { edgeTargetId, entityIdOf } from '../lib/activity.ts';
 import type { ActivityEntry } from '../lib/types.ts';
 import { getNodeColor } from '../lib/nodeStyles.ts';
 
@@ -28,6 +28,7 @@ function formatTime(timestamp: string): string {
 }
 
 function Receipt({ entry, getLabel, onOpenEntity }: { entry: ActivityEntry } & Omit<Props, 'feed'>) {
+  const entityId = entityIdOf(entry);
   const target = edgeTargetId(entry);
   const relation = entry.details['relation'];
   const link = (id: string, type: string | null) => (
@@ -52,7 +53,9 @@ function Receipt({ entry, getLabel, onOpenEntity }: { entry: ActivityEntry } & O
           {formatTime(entry.timestamp)}
         </time>
       </div>
-      {entry.entity_id && link(entry.entity_id, entry.entity_type)}
+      {entityId
+        ? link(entityId, entry.entity_type)
+        : entry.entity_id && <span className="text-gray-500">workspace {entry.entity_id.slice(0, 8)}</span>}
       {target && (
         <div className="flex min-w-0 items-center gap-1.5 text-gray-500">
           <span className="shrink-0">{typeof relation === 'string' ? relation : 'linked'} →</span>

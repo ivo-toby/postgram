@@ -8,14 +8,18 @@ import { useLiveGraph } from './useLiveGraph.ts';
 
 const node = (id: string, content = id) => ({ id, type: 'memory', content, metadata: {} }) as unknown as Entity;
 const event = (operation: string, entity_id: string | null, details = {}): ActivityEntry =>
-  ({ id: operation, operation, entity_id, entity_type: 'memory', client_name: 'x', details, timestamp: '' });
+  ({ id: operation, operation, entity_id, entity_type: 'memory', client_name: 'x', details, timestamp: '2027-01-01T12:00:00.000Z' });
+const edge = (id: string, source_id: string, target_id: string, created_at = '2027-01-01T11:00:00.000Z') =>
+  ({ id, source_id, target_id, relation: 'r', created_at });
 
 function setup(keepDeleted = false) {
   let emit: ActivityListener = () => {};
   const subscribe = (listener: ActivityListener) => { emit = listener; return () => {}; };
   const api = {
     getEntity: vi.fn((id: string) => Promise.resolve({ entity: node(id, `fresh ${id}`) })),
-    listEdges: vi.fn(() => Promise.resolve({ edges: [{ id: 'e', source_id: 'a', target_id: 'b', relation: 'r' }, { id: 'f', source_id: 'a', target_id: 'c', relation: 'r' }] })),
+    listEdges: vi.fn(() => Promise.resolve({
+      edges: [edge('later', 'a', 'd', '2027-01-01T12:30:00.000Z'), edge('e', 'a', 'b'), edge('f', 'a', 'c', '2027-01-01T10:00:00.000Z')],
+    })),
   };
   const pulse = vi.fn();
   const { result } = renderHook(() => {
@@ -51,6 +55,42 @@ describe('useLiveGraph', () => {
     await send(event('edge.create', 'a', { targetId: 'b', relation: 'r' }));
     expect(graph.edges()).toEqual(['e']);
     expect(pulse).toHaveBeenCalledWith('b');
+  });
+
+  it('draws a new edge when the server leaves out the details', async () => {
+    const { graph, api, pulse, send } = setup();
+    await send(event('edge.create', 'a'));
+    expect(graph.edges()).toEqual(['e']);
+    expect(api.getEntity.mock.calls).toEqual([['b']]); // not every neighbour
+    expect(pulse).toHaveBeenCalledWith('b');
+  });
+
+  it('erases a deleted edge without loading its ends', async () => {
+    const { graph, api, send } = setup();
+    await send(event('edge.create', 'a', { targetId: 'b' }));
+    api.getEntity.mockClear();
+    api.listEdges.mockResolvedValue({ edges: [] });
+    await send(event('edge.delete', 'a', { targetId: 'b' }));
+    expect(graph.edges()).toEqual([]);
+    await send(event('edge.delete', 'unknown', { targetId: 'other' }));
+    expect(api.getEntity).not.toHaveBeenCalled();
+  });
+
+  it('ignores workspace actions, whose id is not an entity', async () => {
+    const { api, pulse, send } = setup();
+    await send({ ...event('workspace_create', 'w'), entity_type: null });
+    expect(api.getEntity).not.toHaveBeenCalled();
+    expect(pulse).not.toHaveBeenCalled();
+  });
+
+  it('drops an entity that an update archived, unless archived ones are shown', async () => {
+    for (const keep of [false, true]) {
+      const { graph, api, send } = setup(keep);
+      api.getEntity.mockImplementation((id: string) => Promise.resolve({ entity: { ...node(id), status: 'archived' } }));
+      await send(event('update', 'a'));
+      await send(event('update', 'new'));
+      expect(graph.nodes()).toEqual(keep ? ['a', 'new'] : []);
+    }
   });
 
   it('refreshes the label after an update', async () => {

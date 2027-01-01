@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import LoginScreen from './components/LoginScreen.tsx';
 import AdminAuth from './components/admin/AdminAuth.tsx';
 import MainLayout from './components/MainLayout.tsx';
@@ -173,7 +173,7 @@ function AuthenticatedApp({
       let offset = 0;
       const limit = 500;
       while (true) {
-        const result = await api.listEntities({ limit, offset });
+        const result = await api.listEntities({ limit, offset, include_archived: showArchived });
         if (cancelled) return;
         // `/api/search` and graph expansion both hide archived entities on
         // the server; exclude them here too so the graph matches unless the
@@ -229,11 +229,13 @@ function AuthenticatedApp({
     update();
     graph.on('nodeAdded', update);
     graph.on('edgeAdded', update);
+    graph.on('edgeDropped', update);
     graph.on('cleared', update);
     return () => {
       clearTimeout(timer);
       graph.off('nodeAdded', update);
       graph.off('edgeAdded', update);
+      graph.off('edgeDropped', update);
       graph.off('cleared', update);
     };
   }, [graphHook]);
@@ -260,7 +262,11 @@ function AuthenticatedApp({
     setShowArchived(next);
   }, [showArchived, graphHook, clearPath]);
 
+  // Counts selections, so a slow lookup can tell that the user moved on.
+  const selectionRef = useRef(0);
+
   const selectNode = useCallback((nodeId: string) => {
+    selectionRef.current += 1;
     setSelectedNodeId(nodeId);
     setRightOpen(true);
   }, []);
@@ -295,6 +301,7 @@ function AuthenticatedApp({
   }, [onNavigate, openNode]);
 
   const handleStageClick = useCallback(() => {
+    selectionRef.current += 1;
     setRightOpen(false);
     setSelectedNodeId(null);
     clearPath();
@@ -327,11 +334,15 @@ function AuthenticatedApp({
   }, [api, graphHook]);
 
   const handleTraceCommand = useCallback(async (from: string, to: string): Promise<string | null> => {
+    const selection = ++selectionRef.current;
     try {
       const [fromId, toId] = await Promise.all([resolveEntity(from), resolveEntity(to)]);
+      if (selection !== selectionRef.current) return null;
       if (!fromId || !toId) return `Nothing found for “${fromId ? to : from}”`;
       if (fromId === toId) return 'Both names lead to the same entity';
-      void tracePath(fromId, toId).then(() => setFocus({ id: fromId }));
+      // Waits for the node when the path still has to load it.
+      setFocus({ id: fromId });
+      void tracePath(fromId, toId);
       return null;
     } catch (error) {
       return error instanceof Error ? error.message : 'Search failed';
@@ -505,7 +516,7 @@ function AuthenticatedApp({
           <EntityActions
             entity={detailHook.entity}
             api={api}
-            onDelete={() => { if (selectedNodeId) graphHook.removeNode(selectedNodeId); handleStageClick(); }}
+            onDelete={() => { if (selectedNodeId && !showArchived) graphHook.removeNode(selectedNodeId); handleStageClick(); }}
             onNoteCreated={newEntity => { graphHook.addEntities([newEntity]); }}
             onLinked={() => { /* edges reload on next expand */ }}
           />

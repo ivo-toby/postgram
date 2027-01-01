@@ -37,6 +37,19 @@ export function useKnowledgeGraph(api: ApiClient, enabled: boolean) {
     });
   }, []);
 
+  /** Replaces the edges of one entity; edges to unknown entities are skipped. */
+  const syncEdges = useCallback((id: string, edges: Edge[]) => {
+    setData(prev => {
+      const wanted = new Map(edges
+        .filter(edge => prev.nodes.has(edge.source_id) && prev.nodes.has(edge.target_id))
+        .map(edge => [edge.id, edge] as const));
+      const drawn = [...prev.edges.values()].filter(edge => edge.source_id === id || edge.target_id === id);
+      if (drawn.length === wanted.size && drawn.every(edge => wanted.has(edge.id))) return prev;
+      const kept = [...prev.edges].filter(([, edge]) => edge.source_id !== id && edge.target_id !== id);
+      return { nodes: prev.nodes, edges: new Map([...kept, ...wanted]) };
+    });
+  }, []);
+
   const remove = useCallback((id: string) => {
     setData(prev => {
       if (!prev.nodes.has(id)) return prev;
@@ -72,38 +85,68 @@ export function useKnowledgeGraph(api: ApiClient, enabled: boolean) {
     return () => { cancelled = true; };
   }, [api, enabled, loaded, add]);
 
-  useEffect(() => {
-    if (!enabled || data.nodes.size === 0) return;
-    let worker: Worker | null = null;
-    const timer = setTimeout(() => {
-      worker = new Worker(new URL('../workers/layout3d.worker.ts', import.meta.url), { type: 'module' });
+  // One layout at a time. It always finishes, and changes that arrive meanwhile
+  // share one follow-up, so steady activity cannot keep restarting it.
+  const layoutRef = useRef({ timer: 0, worker: null as Worker | null, queued: false });
+
+  const scheduleLayout = useCallback(() => {
+    const layout = layoutRef.current;
+    if (layout.timer) return; // reads the latest data when it fires
+    if (layout.worker) {
+      layout.queued = true;
+      return;
+    }
+    layout.timer = window.setTimeout(() => {
+      layout.timer = 0;
+      const worker = new Worker(new URL('../workers/layout3d.worker.ts', import.meta.url), { type: 'module' });
+      layout.worker = worker;
+      const finish = () => {
+        worker.terminate();
+        layout.worker = null;
+        if (!layout.queued) return;
+        layout.queued = false;
+        scheduleLayout();
+      };
       worker.onmessage = (event: MessageEvent<Layout3dResult>) => {
         const next = new Map(Object.entries(event.data.positions).map(
           ([id, point]) => [id, new THREE.Vector3(...point)] as const
         ));
         positionsRef.current = next;
         setPositions(next);
-        worker?.terminate();
+        finish();
       };
-      worker.onerror = event => setError(event.message || 'The 3D layout failed');
+      worker.onerror = event => {
+        setError(event.message || 'The 3D layout failed');
+        finish();
+      };
       const previous: Record<string, Point3> = {};
       positionsRef.current.forEach((point, id) => { previous[id] = [point.x, point.y, point.z]; });
+      const { nodes, edges } = dataRef.current;
       const request: Layout3dRequest = {
-        ids: [...data.nodes.keys()],
-        links: [...data.edges.values()].map(edge => [edge.source_id, edge.target_id]),
+        ids: [...nodes.keys()],
+        links: [...edges.values()].map(edge => [edge.source_id, edge.target_id]),
         previous,
       };
       worker.postMessage(request);
     }, LAYOUT_DELAY_MS);
+  }, []);
+
+  useEffect(() => {
+    if (enabled && data.nodes.size > 0) scheduleLayout();
+  }, [enabled, data, scheduleLayout]);
+
+  useEffect(() => {
+    const layout = layoutRef.current;
     return () => {
-      clearTimeout(timer);
-      worker?.terminate();
+      window.clearTimeout(layout.timer);
+      layout.worker?.terminate();
+      Object.assign(layout, { timer: 0, worker: null, queued: false });
     };
-  }, [enabled, data]);
+  }, [enabled]);
 
   const loading = enabled && !error && (!loaded || (data.nodes.size > 0 && positions.size === 0));
   return useMemo(
-    () => ({ nodes: data.nodes, edges: data.edges, positions, hubs, complete, loading, error, add, remove, has, expand }),
-    [data, positions, hubs, complete, loading, error, add, remove, has, expand]
+    () => ({ nodes: data.nodes, edges: data.edges, positions, hubs, complete, loaded, loading, error, add, syncEdges, remove, has, expand }),
+    [data, positions, hubs, complete, loaded, loading, error, add, syncEdges, remove, has, expand]
   );
 }

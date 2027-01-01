@@ -26,7 +26,7 @@ export function useGraphStyling(
     sigma.setSettings({
       zIndex: true,
       nodeReducer: (id, attrs) => styleNode(graph, state, id, attrs),
-      edgeReducer: (id, attrs) => styleEdge(state, graph.source(id), graph.target(id), attrs),
+      edgeReducer: (id, attrs) => styleEdge(graph, state, graph.source(id), graph.target(id), attrs),
     });
     const onEnter = ({ node }: { node: string }) => {
       state.hoveredId = node;
@@ -64,7 +64,6 @@ export function useGraphStyling(
       frameRef.current = null;
       if (!sigma) return;
       const touched: string[] = [];
-      let unindexed = false;
       for (const [id, start] of starts) {
         const strength = pulseStrength(Math.max(0, now - start));
         const active = now - start < PULSE_MS;
@@ -74,12 +73,16 @@ export function useGraphStyling(
           starts.delete(id);
           stateRef.current.pulses.delete(id);
         }
-        if (!graph.hasNode(id)) continue;
-        touched.push(id);
-        if (!sigma.getNodeDisplayData(id)) unindexed = true;
+        if (graph.hasNode(id)) touched.push(id);
       }
-      if (unindexed) sigma.refresh();
-      else if (touched.length > 0) sigma.refresh({ partialGraph: { nodes: touched }, skipIndexation: true });
+      if (touched.length > 0) {
+        try {
+          sigma.refresh({ partialGraph: { nodes: touched }, skipIndexation: true });
+        } catch {
+          // Sigma cannot repaint a node it has not drawn yet, and offers no way to ask.
+          sigma.refresh();
+        }
+      }
       if (starts.size > 0) frameRef.current = requestAnimationFrame(step);
     };
     if (frameRef.current === null) frameRef.current = requestAnimationFrame(step);

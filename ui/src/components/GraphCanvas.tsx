@@ -97,8 +97,22 @@ export default function GraphCanvas({
 
   const layoutHook = useLayout(graphHook.graph, physics, handleSettled);
 
+  /** Lets the view follow the layout again after a slider froze its bounds. */
+  const releaseBounds = useCallback(() => {
+    fitWhenSettledRef.current = false;
+    sigmaControls.freezeBounds(false);
+  }, [sigmaControls]);
+
+  // Bounds frozen for the old content do not fit a cleared and reloaded graph.
+  useEffect(() => {
+    const { graph } = graphHook;
+    graph.on('cleared', releaseBounds);
+    return () => { graph.off('cleared', releaseBounds); };
+  }, [graphHook, releaseBounds]);
+
   // Run the force layout when the first nodes arrive and after each bulk load.
   useEffect(() => {
+    releaseBounds();
     if (graphHook.graph.order > 0) {
       layoutHook.startForce();
     }
@@ -136,12 +150,12 @@ export default function GraphCanvas({
   }, [focus, sigmaControls, expandNode, graphHook.graph, graphHook.graph.order]);
 
   const handleLayoutChange = useCallback((next: LayoutType) => {
-    sigmaControls.freezeBounds(false);
+    releaseBounds();
     layoutHook.switchLayout(next, next === 'semantic' ? { api } : undefined);
     // Refresh sigma after layout positions have been written (semantic refreshes
     // again when the worker resolves, which is handled inside the hook).
     sigmaControls.refresh();
-  }, [layoutHook, sigmaControls, api]);
+  }, [layoutHook, sigmaControls, releaseBounds, api]);
 
   // When the semantic layout finishes computing, the hook mutates node positions
   // directly; trigger a sigma refresh so the new positions paint.
@@ -165,7 +179,7 @@ export default function GraphCanvas({
         onLayoutChange={handleLayoutChange}
         onZoomIn={sigmaControls.zoomIn}
         onZoomOut={sigmaControls.zoomOut}
-        onRedraw={() => { sigmaControls.freezeBounds(false); layoutHook.switchLayout('force'); }}
+        onRedraw={() => { releaseBounds(); layoutHook.switchLayout('force'); }}
         nodeCount={graphHook.graph.order}
         layoutLoading={layoutHook.layoutLoading}
       />

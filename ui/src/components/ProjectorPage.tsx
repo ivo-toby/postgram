@@ -171,17 +171,20 @@ export default function ProjectorPage({ api, activity, onOpenInGraph, onOpenInSe
     ]);
   }, []);
 
-  const { has: isInGraph, remove: removeFromGraph } = graph;
+  const { has: isInGraph, remove: removeFromGraph, syncEdges: syncGraphEdges, loaded: graphLoaded } = graph;
+  // Once loaded, the 3D graph is not fetched again, so it has to keep up while
+  // the embedding view is shown too.
+  const followGraph = isGraph || graphLoaded;
   const liveTarget: LiveGraphTarget = useMemo(() => ({
     // The embedding view cannot place a new entity without projecting again.
-    hasNode: (id) => !isGraph || isInGraph(id),
+    hasNode: (id) => !followGraph || isInGraph(id),
     putEntity: (entity) => {
       putLateEntity(entity);
-      if (isGraph) addToGraph([entity], []);
+      if (followGraph) addToGraph([entity], []);
     },
-    addEdges: (edges) => { if (isGraph) addToGraph([], edges); },
+    syncEdges: (id, edges) => { if (followGraph) syncGraphEdges(id, edges); },
     removeNode: removeFromGraph,
-  }), [isGraph, isInGraph, putLateEntity, addToGraph, removeFromGraph]);
+  }), [followGraph, isInGraph, putLateEntity, addToGraph, syncGraphEdges, removeFromGraph]);
   useLiveGraph({ activity, api, target: liveTarget, pulse, keepDeleted: false });
 
   // Tap-to-select: we wire the handlers natively at the wrapper (for pointerdown)

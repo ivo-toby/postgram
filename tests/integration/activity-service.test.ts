@@ -10,6 +10,7 @@ import {
   resolveVisibleActivityEvent,
   type ActivityEntry
 } from '../../src/services/activity-service.js';
+import { createEdge, deleteEdge } from '../../src/services/edge-service.js';
 import {
   storeEntity,
   storeSessionContextMemory
@@ -169,6 +170,26 @@ describe('activity feed', () => {
       (await feed(auth)).filter((entry) => entry.operation === 'workspace_delete').length;
     expect(await deletes(me)).toBe(1);
     expect(await deletes({ ...me, allowedTags: ['a'] })).toBe(0);
+  });
+
+  it('ties a deleted edge to its source, so the feed can place it', async () => {
+    const { pool } = database;
+    const source = await store(me, { tags: ['a'] });
+    const target = await store(me, { tags: ['b'] });
+    const edge = (
+      await createEdge(pool, me, { sourceId: source.id, targetId: target.id, relation: 'involves' })
+    )._unsafeUnwrap();
+    (await deleteEdge(pool, me, edge.id))._unsafeUnwrap();
+
+    const deletes = async (auth: AuthContext) =>
+      (await feed(auth)).filter((entry) => entry.operation === 'edge.delete');
+    expect(await deletes(me)).toMatchObject([
+      { entityId: source.id, details: { edgeId: edge.id, targetId: target.id, relation: 'involves' } }
+    ]);
+    expect(await deletes({ ...other, allowedTags: ['a'] })).toMatchObject([
+      { entityId: source.id, details: {} }
+    ]);
+    expect(await deletes({ ...other, allowedTags: ['b'] })).toEqual([]);
   });
 
   it('publishes transaction events only after the commit', async () => {

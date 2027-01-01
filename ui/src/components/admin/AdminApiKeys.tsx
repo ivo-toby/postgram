@@ -179,10 +179,14 @@ export default function AdminApiKeys({
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const tags = parseTags(allowedTags);
+    if (allowedTags !== '' && tags.length === 0) {
+      setCreateError('Enter at least one tag, or empty the tags field for a key without a tag limit.');
+      return;
+    }
     setCreating(true);
     setCreateError(null);
     setPlaintextKey(null);
-    const tags = parseTags(allowedTags);
     try {
       const response = await api.createApiKey({
         name: name.trim(),

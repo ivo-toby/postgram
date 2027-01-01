@@ -20,6 +20,7 @@ function makeAuthContext(
     scopes: ['read', 'write'],
     allowedTypes: null,
     allowedVisibility: ['shared', 'work'],
+    allowedTags: null,
     ...overrides
   };
 }
@@ -91,13 +92,17 @@ describe('checkVisibilityAccess', () => {
 });
 
 describe('checkTagAccess', () => {
-  it('allows any tags when allowedTags is null or empty', () => {
+  it('allows any tags when allowedTags is null', () => {
     expect(() =>
       checkTagAccess(makeAuthContext({ allowedTags: null }), [])
     ).not.toThrow();
-    expect(() =>
-      checkTagAccess(makeAuthContext({ allowedTags: [] }), ['private'])
-    ).not.toThrow();
+  });
+
+  it('allows nothing when allowedTags is empty', () => {
+    expectAppError(
+      () => checkTagAccess(makeAuthContext({ allowedTags: [] }), ['private']),
+      ErrorCode.FORBIDDEN
+    );
   });
 
   it('allows entities carrying at least one allowed tag', () => {
@@ -122,6 +127,7 @@ describe('checkTagAccess', () => {
 
   it('normalizes whitespace and duplicates in allowedTags', () => {
     expect(normalizeAllowedTags([' a ', 'b', 'a', '  '])).toEqual(['a', 'b']);
-    expect(normalizeAllowedTags(['  '])).toBeNull();
+    expect(normalizeAllowedTags(['  '])).toEqual([]);
+    expect(normalizeAllowedTags(null)).toBeNull();
   });
 });

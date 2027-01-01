@@ -55,6 +55,7 @@ export async function authorizeAndExchangeOAuthToken(
   input: {
     clientId: string;
     keyName?: string;
+    allowedTags?: string[];
   }
 ): Promise<{
   accessToken: string;
@@ -67,7 +68,8 @@ export async function authorizeAndExchangeOAuthToken(
       name: input.keyName ?? `oauth-${crypto.randomUUID()}`,
       clientId: 'claude-connectors',
       scopes: ['read', 'write', 'delete'],
-      allowedVisibility: ['shared', 'work', 'personal']
+      allowedVisibility: ['shared', 'work', 'personal'],
+      allowedTags: input.allowedTags
     })
   )._unsafeUnwrap();
 

@@ -2,13 +2,18 @@ import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
 import {
-  normalizeAllowedTags,
-  requireScope
-} from '../auth/key-service.js';
+  entityAccessParams,
+  entityAccessSql,
+  isUnrestricted
+} from '../auth/entity-access.js';
+import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
 import type { AuditEvent } from '../util/audit.js';
 import { AppError, ErrorCode } from '../util/errors.js';
+import { ownerSqlCondition } from './owner-filter.js';
+import { scopedMemoryVisibilitySql } from './search-service.js';
+import { workspaceAccessSql } from './workspace-query.js';
 
 export type ActivityEntry = {
   id: string;
@@ -34,6 +39,7 @@ type ListActivityOptions = {
   limit?: number | undefined;
   since?: string | undefined;
   operation?: string | undefined;
+  owner?: string | undefined;
 };
 
 function toAppError(error: unknown, fallbackMessage: string): AppError {
@@ -60,6 +66,88 @@ function mapActivityRow(row: ActivityRow): ActivityEntry {
   };
 }
 
+// These store a workspace id in `entity_id`, not an entity id.
+const WORKSPACE_OPERATIONS = [
+  'workspace_create',
+  'workspace_link',
+  'workspace_delete',
+  'session_create',
+  'session_end'
+];
+
+/**
+ * The feed and the live stream share this query, so they always agree on what
+ * a caller may see:
+ * - an entity action follows the entity: key limits, session scope and owner;
+ * - a workspace action follows the workspace;
+ * - anything else (no entity, or a deleted workspace) has nothing to check, so
+ *   a limited key sees only its own actions. Admin actions have no API key and
+ *   are left out.
+ * Details can name other entities, so limited keys get them only for their own
+ * actions.
+ */
+async function queryActivity(
+  pool: Pool,
+  auth: AuthContext,
+  filter: {
+    id?: string;
+    since?: Date | null;
+    operation?: string | undefined;
+    owner?: string | undefined;
+    limit: number;
+  }
+): Promise<ActivityEntry[]> {
+  const result = await pool.query<ActivityRow>(
+    `
+      SELECT
+        a.id,
+        a.operation,
+        a.entity_id,
+        e.type AS entity_type,
+        k.name AS client_name,
+        CASE WHEN $5::boolean OR a.api_key_id = $6 THEN a.details ELSE '{}' END AS details,
+        a.timestamp
+      FROM audit_log a
+      LEFT JOIN entities e ON e.id = a.entity_id
+      LEFT JOIN workspaces w
+        ON w.id = a.entity_id AND a.operation = ANY($7::text[])
+      LEFT JOIN entities feature ON feature.id = w.feature_id
+      LEFT JOIN api_keys k ON k.id = a.api_key_id
+      WHERE ($8::uuid IS NULL OR a.id = $8)
+        AND ($9::timestamptz IS NULL OR a.timestamp > $9)
+        AND ($10::text IS NULL OR a.operation = $10)
+        AND CASE
+          WHEN e.id IS NOT NULL THEN
+            ${entityAccessSql('e', ['$1', '$2', '$3'])}
+            AND ${ownerSqlCondition('e.owner', '$4')}
+            AND ${scopedMemoryVisibilitySql('e.metadata', '$11')}
+          WHEN w.id IS NOT NULL THEN
+            ${workspaceAccessSql('w', 'feature', ['$1', '$2', '$3'])}
+            AND ${ownerSqlCondition('feature.owner', '$4')}
+          WHEN a.entity_id IS NULL OR a.operation = ANY($7::text[]) THEN
+            a.api_key_id IS NOT NULL AND ($5::boolean OR a.api_key_id = $6)
+          ELSE false
+        END
+      ORDER BY a.timestamp DESC
+      LIMIT $12
+    `,
+    [
+      ...entityAccessParams(auth),
+      filter.owner ?? null,
+      isUnrestricted(auth),
+      auth.apiKeyId,
+      WORKSPACE_OPERATIONS,
+      filter.id ?? null,
+      filter.since ?? null,
+      filter.operation ?? null,
+      auth.clientId,
+      filter.limit
+    ]
+  );
+
+  return result.rows.map(mapActivityRow);
+}
+
 export function listRecentActivity(
   pool: Pool,
   auth: AuthContext,
@@ -82,99 +170,28 @@ export function listRecentActivity(
         sinceDate = parsed;
       }
 
-      const allowedTags = normalizeAllowedTags(auth.allowedTags);
-
-      const result = await pool.query<ActivityRow>(
-        `
-          SELECT
-            a.id,
-            a.operation,
-            a.entity_id,
-            e.type AS entity_type,
-            k.name AS client_name,
-            a.details,
-            a.timestamp
-          FROM audit_log a
-          LEFT JOIN entities e ON e.id = a.entity_id
-          LEFT JOIN api_keys k ON k.id = a.api_key_id
-          WHERE ($1::timestamptz IS NULL OR a.timestamp > $1)
-            AND ($2::text IS NULL OR a.operation = $2)
-            AND (
-              a.entity_id IS NULL
-              OR (
-                e.id IS NOT NULL
-                AND ($3::text[] IS NULL OR e.type = ANY($3))
-                AND e.visibility = ANY($4)
-                AND ($5::text[] IS NULL OR e.tags && $5)
-              )
-            )
-          ORDER BY a.timestamp DESC
-          LIMIT $6
-        `,
-        [
-          sinceDate,
-          options.operation ?? null,
-          auth.allowedTypes,
-          auth.allowedVisibility,
-          allowedTags,
-          limit
-        ]
-      );
-
-      return result.rows.map(mapActivityRow);
+      return queryActivity(pool, auth, {
+        since: sinceDate,
+        operation: options.operation,
+        owner: options.owner,
+        limit
+      });
     })(),
     (error) => toAppError(error, 'Failed to list recent activity')
   );
 }
 
-/**
- * Resolves a live in-process AuditEvent against the caller's AuthContext.
- * Returns null if the event references an entity outside the caller's scope.
- */
+/** The published event as the caller may see it, or null when it is hidden. */
 export async function resolveVisibleActivityEvent(
   pool: Pool,
   auth: AuthContext,
-  event: AuditEvent
+  event: Pick<AuditEvent, 'id'>,
+  options: { owner?: string | undefined } = {}
 ): Promise<ActivityEntry | null> {
-  const allowedTags = normalizeAllowedTags(auth.allowedTags);
-
-  let entityType: string | null = null;
-  if (event.entityId) {
-    const entityResult = await pool.query<{ type: string }>(
-      `
-        SELECT type
-        FROM entities
-        WHERE id = $1
-          AND ($2::text[] IS NULL OR type = ANY($2))
-          AND visibility = ANY($3)
-          AND ($4::text[] IS NULL OR tags && $4)
-        LIMIT 1
-      `,
-      [event.entityId, auth.allowedTypes, auth.allowedVisibility, allowedTags]
-    );
-    const row = entityResult.rows[0];
-    if (!row) {
-      return null;
-    }
-    entityType = row.type;
-  }
-
-  let clientName: string | null = null;
-  if (event.apiKeyId) {
-    const keyResult = await pool.query<{ name: string }>(
-      'SELECT name FROM api_keys WHERE id = $1 LIMIT 1',
-      [event.apiKeyId]
-    );
-    clientName = keyResult.rows[0]?.name ?? null;
-  }
-
-  return {
+  const [entry] = await queryActivity(pool, auth, {
     id: event.id,
-    operation: event.operation,
-    entityId: event.entityId,
-    entityType,
-    clientName,
-    details: event.details,
-    timestamp: event.timestamp
-  };
+    owner: options.owner,
+    limit: 1
+  });
+  return entry ?? null;
 }

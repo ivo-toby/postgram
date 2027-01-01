@@ -5,6 +5,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import type { Pool } from 'pg';
 import type { Logger } from 'pino';
 
+import { entityAccessParams, entityAccessSql } from '../auth/entity-access.js';
 import {
   checkTypeAccess,
   requireScope
@@ -205,23 +206,6 @@ function toGroomingCandidatePayload(candidate: {
   };
 }
 
-function filterGroomingCandidatesByVisibility(
-  auth: AuthContext,
-  candidates: Array<{
-    id: string;
-    content: string | null;
-    visibility: Visibility;
-    owner: string | null;
-    tags: string[];
-    metadata: Record<string, unknown>;
-    createdAt: string;
-  }>
-) {
-  return candidates.filter((candidate) =>
-    auth.allowedVisibility.includes(candidate.visibility)
-  );
-}
-
 function getBearerToken(header: string | undefined): string | null {
   if (!header?.startsWith('Bearer ')) {
     return null;
@@ -359,6 +343,8 @@ function createSessionServer(
         const limit = args.limit;
         const sharedInput = {
           scope,
+          allowedVisibility: auth.allowedVisibility,
+          allowedTags: auth.allowedTags,
           now: new Date(),
           olderThanMs,
           limit,
@@ -375,10 +361,7 @@ function createSessionServer(
           return toToolError(preview.error);
         }
 
-        const eligible = filterGroomingCandidatesByVisibility(
-          auth,
-          preview.value.eligible.map(toGroomingCandidatePayload)
-        );
+        const eligible = preview.value.eligible.map(toGroomingCandidatePayload);
 
         if (mode === 'dry_run') {
           return toToolSuccess({
@@ -416,7 +399,7 @@ function createSessionServer(
             SET status = 'archived',
                 metadata = metadata || $2::jsonb
             WHERE id = ANY($1::uuid[])
-              AND visibility = ANY($3::text[])
+              AND ${entityAccessSql('', ['$3', '$4', '$5'])}
             RETURNING id
           `,
           [
@@ -425,7 +408,7 @@ function createSessionServer(
               groomed_at: sharedInput.now.toISOString(),
               groomed_mode: 'archive'
             }),
-            auth.allowedVisibility
+            ...entityAccessParams(auth)
           ]
         );
 

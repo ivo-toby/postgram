@@ -26,7 +26,8 @@ function makeAuthContext(): AuthContext {
     clientId: 'codex',
     scopes: ['read', 'write', 'delete'],
     allowedTypes: null,
-    allowedVisibility: ['personal']
+    allowedVisibility: ['personal'],
+    allowedTags: null
   };
 }
 

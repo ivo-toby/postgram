@@ -6,6 +6,7 @@
 import { ResultAsync } from 'neverthrow';
 import type { Pool, PoolClient } from 'pg';
 
+import { refuseTagRestrictedKey } from '../auth/entity-access.js';
 import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
@@ -17,7 +18,11 @@ import type {
   ReportWarning,
   SessionRef
 } from '../types/workspaces.js';
-import { appendAuditEntry } from '../util/audit.js';
+import {
+  insertAuditEntry,
+  publishAuditEvent,
+  type AuditEvent
+} from '../util/audit.js';
 import { AppError, ErrorCode } from '../util/errors.js';
 import {
   applyHookSession,
@@ -157,15 +162,18 @@ function pushInterruptAudits(
 async function writeAuditRows(
   client: PoolClient,
   auth: AuthContext,
-  auditRows: PendingAudit[]
+  auditRows: PendingAudit[],
+  written: AuditEvent[]
 ): Promise<void> {
   for (const row of auditRows) {
-    await appendAuditEntry(client, {
-      apiKeyId: auth.apiKeyId,
-      operation: row.operation,
-      entityId: row.entityId,
-      details: row.details
-    });
+    written.push(
+      await insertAuditEntry(client, {
+        apiKeyId: auth.apiKeyId,
+        operation: row.operation,
+        entityId: row.entityId,
+        details: row.details
+      })
+    );
   }
 }
 
@@ -192,7 +200,8 @@ async function runReportTransaction(
   client: PoolClient,
   auth: AuthContext,
   input: ReportInput,
-  options: ReportWorkspaceOptions
+  options: ReportWorkspaceOptions,
+  auditEvents: AuditEvent[]
 ): Promise<ReportResult> {
   // Structural changes are collected while the steps run and written once, so
   // an activity-only report writes no audit row at all (data-model step 6).
@@ -249,7 +258,7 @@ async function runReportTransaction(
   // Without a workspace only steps 1 and 2 run (rest.md, `workspace` row).
   if (workspaceInput === undefined) {
     pushInterruptAudits(auditRows, interruptedIds);
-    await writeAuditRows(client, auth, auditRows);
+    await writeAuditRows(client, auth, auditRows, auditEvents);
 
     return {
       workspace: null,
@@ -356,7 +365,7 @@ async function runReportTransaction(
 
   // Step 6: audit, after the data steps so only real structural changes land.
   pushInterruptAudits(auditRows, interruptedIds);
-  await writeAuditRows(client, auth, auditRows);
+  await writeAuditRows(client, auth, auditRows, auditEvents);
 
   const sessions = await loadWorkspaceSessions(client, workspace.id);
   const view = toWorkspaceView({
@@ -399,8 +408,12 @@ export function reportWorkspace(
       }
 
       requireScope(auth, 'write');
+      // The report writes and returns a workspace by path, whatever it is
+      // linked to, and an unlinked one has no tags to check.
+      refuseTagRestrictedKey(auth, 'workspace reports');
 
       const client = await pool.connect();
+      const auditEvents: AuditEvent[] = [];
 
       try {
         await client.query('BEGIN');
@@ -408,9 +421,11 @@ export function reportWorkspace(
           client,
           auth,
           parsed.value,
-          options
+          options,
+          auditEvents
         );
         await client.query('COMMIT');
+        auditEvents.forEach(publishAuditEvent);
 
         return result;
       } catch (error) {

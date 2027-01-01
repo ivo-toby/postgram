@@ -68,7 +68,8 @@ function makeAuthContext(apiKeyId = '00000000-0000-0000-0000-000000000000'): Aut
     clientId: 'admin-seed',
     scopes: ['read', 'write', 'delete'],
     allowedTypes: null,
-    allowedVisibility: ['personal', 'work', 'shared']
+    allowedVisibility: ['personal', 'work', 'shared'],
+    allowedTags: null
   };
 }
 
@@ -289,6 +290,25 @@ describe('pgm-admin CLI', () => {
       }
     });
   }, 15_000);
+
+  it('refuses an empty --tags instead of creating an unrestricted key', async () => {
+    if (!database) {
+      throw new Error('test database not initialized');
+    }
+    const env = { DATABASE_URL: database.connectionString };
+
+    for (const tags of [',', '']) {
+      const output = await runAdminFailureOutput(
+        ['key', 'create', '--name', 'empty-tags', '--tags', tags],
+        env
+      );
+      expect(output).toContain('at least one tag');
+    }
+    const keys = await database.pool.query(
+      "SELECT 1 FROM api_keys WHERE name = 'empty-tags'"
+    );
+    expect(keys.rowCount).toBe(0);
+  }, 120_000);
 
   it('creates, lists, revokes keys, and emits audit rows for admin actions', async () => {
     if (!database) {

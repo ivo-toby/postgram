@@ -70,6 +70,7 @@ type GroomingInput = {
   scope?: GroomingScope | undefined;
   clientId?: string | undefined;
   allowedVisibility?: Visibility[] | undefined;
+  allowedTags?: string[] | null | undefined;
   now: Date;
   limit?: number | undefined;
   olderThanMs?: number | undefined;
@@ -635,11 +636,13 @@ function buildCandidateQuery({
   scope,
   filters,
   allowedVisibility,
+  allowedTags,
   now
 }: {
   scope: GroomingScope;
   filters: GroomingFilters;
   allowedVisibility?: Visibility[] | undefined;
+  allowedTags?: string[] | null | undefined;
   now: Date;
 }): { text: string; values: unknown[] } {
   const conditions = [
@@ -668,6 +671,11 @@ function buildCandidateQuery({
   if (allowedVisibility !== undefined) {
     conditions.push(`visibility = ANY($${paramIndex++}::text[])`);
     values.push(allowedVisibility);
+  }
+
+  if (allowedTags) {
+    conditions.push(`tags && $${paramIndex++}::text[]`);
+    values.push(allowedTags);
   }
 
   const ageCutoff = new Date(now.getTime() - filters.olderThanMs);
@@ -1517,6 +1525,7 @@ export function previewSessionContextGrooming(
           scope,
           filters,
           allowedVisibility: input.allowedVisibility,
+          allowedTags: input.allowedTags,
           now: input.now
         })
       );
@@ -1535,6 +1544,7 @@ export function groomSessionContext(
     scope?: GroomingScope | undefined;
     clientId?: string | undefined;
     allowedVisibility?: Visibility[] | undefined;
+    allowedTags?: string[] | null | undefined;
     now: Date;
     mode: GroomingMode;
     dryRun: boolean;
@@ -1570,6 +1580,7 @@ export function groomSessionContext(
         ...input,
         scope,
         allowedVisibility: input.allowedVisibility,
+        allowedTags: input.allowedTags,
         limit: filters.limit,
         olderThanMs: filters.olderThanMs,
         topic: filters.topic,

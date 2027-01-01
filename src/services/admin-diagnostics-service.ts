@@ -56,7 +56,8 @@ const ADMIN_DIAGNOSTICS_AUTH: AuthContext = {
   clientId: null,
   scopes: ['read'],
   allowedTypes: null,
-  allowedVisibility: ['personal', 'work', 'shared']
+  allowedVisibility: ['personal', 'work', 'shared'],
+  allowedTags: null
 };
 
 function toCountMap(rows: CountRow[]): Record<string, number> {

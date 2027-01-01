@@ -1,6 +1,7 @@
 import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
+import { entityAccessParams, entityAccessSql } from '../auth/entity-access.js';
 import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
@@ -42,15 +43,13 @@ export function getEntityEmbeddings(
           FROM chunks c
           JOIN entities e ON e.id = c.entity_id
           WHERE e.id = ANY($1::uuid[])
-            AND ($2::text[] IS NULL OR e.type = ANY($2))
-            AND e.visibility = ANY($3)
-            AND ${ownerSqlCondition('e.owner', '$4')}
+            AND ${entityAccessSql('e', ['$2', '$3', '$4'])}
+            AND ${ownerSqlCondition('e.owner', '$5')}
           GROUP BY c.entity_id
         `,
         [
           ids,
-          auth.allowedTypes,
-          auth.allowedVisibility,
+          ...entityAccessParams(auth),
           input.owner ?? null
         ]
       );

@@ -1179,7 +1179,8 @@ describe('REST entity endpoints', () => {
       clientId,
       scopes: ['read', 'write', 'delete'],
       allowedTypes: null,
-      allowedVisibility: ['personal', 'work', 'shared']
+      allowedVisibility: ['personal', 'work', 'shared'],
+      allowedTags: null
     };
     const otherAuth = {
       ...viewerAuth,

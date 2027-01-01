@@ -10,7 +10,8 @@ const auth: AuthContext = {
   clientId: 'tasks-key',
   scopes: ['read'],
   allowedTypes: null,
-  allowedVisibility: ['personal', 'work', 'shared']
+  allowedVisibility: ['personal', 'work', 'shared'],
+  allowedTags: null
 };
 
 function capture() {

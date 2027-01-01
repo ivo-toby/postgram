@@ -3,6 +3,7 @@ import path from 'node:path';
 import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
+import { refuseTagRestrictedKey } from '../auth/entity-access.js';
 import { checkTypeAccess, checkVisibilityAccess, requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
@@ -112,6 +113,7 @@ export function syncManifest(
       requireScope(auth, 'delete');
       checkTypeAccess(auth, 'document');
       checkVisibilityAccess(auth, 'shared');
+      refuseTagRestrictedKey(auth, 'document sync');
 
       const client = await pool.connect();
       try {
@@ -277,6 +279,7 @@ export function diffSyncManifest(
       requireScope(auth, 'read');
       checkTypeAccess(auth, 'document');
       checkVisibilityAccess(auth, 'shared');
+      refuseTagRestrictedKey(auth, 'document sync');
 
       const existingRows = await pool.query<DocumentSourceRow>(
         'SELECT id, entity_id, path, sha, sync_status FROM document_sources WHERE repo = $1',
@@ -328,6 +331,7 @@ export function uploadSyncFiles(
       requireScope(auth, 'write');
       checkTypeAccess(auth, 'document');
       checkVisibilityAccess(auth, 'shared');
+      refuseTagRestrictedKey(auth, 'document sync');
 
       const client = await pool.connect();
       try {
@@ -446,6 +450,7 @@ export function finalizeSyncManifest(
       requireScope(auth, 'delete');
       checkTypeAccess(auth, 'document');
       checkVisibilityAccess(auth, 'shared');
+      refuseTagRestrictedKey(auth, 'document sync');
 
       const client = await pool.connect();
       try {
@@ -531,6 +536,7 @@ export function getSyncStatus(
     (async () => {
       requireScope(auth, 'read');
       checkVisibilityAccess(auth, 'shared');
+      refuseTagRestrictedKey(auth, 'document sync');
 
       const rows = await pool.query<SyncStatusRow>(
         `

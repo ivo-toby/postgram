@@ -20,7 +20,8 @@ function makeAuthContext(): AuthContext {
     clientId: 'worker-key',
     scopes: ['read', 'write', 'delete'],
     allowedTypes: null,
-    allowedVisibility: ['personal', 'work', 'shared']
+    allowedVisibility: ['personal', 'work', 'shared'],
+    allowedTags: null
   };
 }
 

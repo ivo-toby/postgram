@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 
+import { canAccessEntity } from '../auth/entity-access.js';
 import type { AuthContext } from '../auth/types.js';
 import type { EntityType, Visibility } from '../types/entities.js';
 import type {
@@ -27,6 +28,7 @@ type FeatureCandidateRow = {
   id: string;
   type: EntityType;
   visibility: Visibility;
+  tags: string[];
 };
 
 type FeatureSummaryRow = {
@@ -34,6 +36,7 @@ type FeatureSummaryRow = {
   type: EntityType;
   content: string | null;
   visibility: Visibility;
+  tags: string[];
   metadata: Record<string, unknown> | null;
 };
 
@@ -80,10 +83,6 @@ export type ResolveFeatureLinkResult = {
 export function normalizeWorkspacePath(path: string): string {
   const stripped = path.trim().replace(/\/+$/u, '');
   return stripped.length > 0 ? stripped : '/';
-}
-
-function isVisibleByType(auth: AuthContext): boolean {
-  return auth.allowedTypes === null || auth.allowedTypes.includes('task');
 }
 
 export async function upsertMachine(
@@ -261,17 +260,14 @@ export async function resolveFeatureLink(
   }
 
   const candidateResult = await client.query<FeatureCandidateRow>(
-    'SELECT id, type, visibility FROM entities WHERE id = $1 LIMIT 1',
+    'SELECT id, type, visibility, tags FROM entities WHERE id = $1 LIMIT 1',
     [input.featureId]
   );
 
   const candidate = candidateResult.rows[0];
 
-  if (
-    !candidate ||
-    !auth.allowedVisibility.includes(candidate.visibility) ||
-    !isVisibleByType(auth)
-  ) {
+  // Checked as a task, which a feature has to be; other types warn below.
+  if (!candidate || !canAccessEntity(auth, { ...candidate, type: 'task' })) {
     return {
       workspace: current,
       linkChanged: false,
@@ -320,7 +316,7 @@ export async function loadFeatureSummary(
 
   const result = await client.query<FeatureSummaryRow>(
     `
-      SELECT id, type, content, visibility, metadata
+      SELECT id, type, content, visibility, tags, metadata
       FROM entities
       WHERE id = $1
       LIMIT 1
@@ -332,8 +328,7 @@ export async function loadFeatureSummary(
   if (
     !row ||
     row.type !== 'task' ||
-    !auth.allowedVisibility.includes(row.visibility) ||
-    !isVisibleByType(auth)
+    !canAccessEntity(auth, { ...row, type: 'task' })
   ) {
     return null;
   }

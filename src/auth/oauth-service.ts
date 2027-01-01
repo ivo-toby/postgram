@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import type { Pool, PoolClient } from 'pg';
 
+import { normalizeAllowedTags } from './key-service.js';
 import type { AuthContext, Scope } from './types.js';
 import { validateKey } from './key-service.js';
 
@@ -94,6 +95,7 @@ type ApiKeyAuthRow = {
   scopes: Scope[];
   allowed_types: AuthContext['allowedTypes'];
   allowed_visibility: AuthContext['allowedVisibility'];
+  allowed_tags: AuthContext['allowedTags'];
 };
 
 type OAuthTokenRow = {
@@ -285,7 +287,8 @@ function mapApiKeyAuth(row: ApiKeyAuthRow): AuthContext {
     clientId: row.client_id,
     scopes: row.scopes,
     allowedTypes: row.allowed_types,
-    allowedVisibility: row.allowed_visibility
+    allowedVisibility: row.allowed_visibility,
+    allowedTags: normalizeAllowedTags(row.allowed_tags)
   };
 }
 
@@ -301,7 +304,8 @@ async function getActiveApiKeyAuth(
         client_id,
         scopes,
         allowed_types,
-        allowed_visibility
+        allowed_visibility,
+        allowed_tags
       FROM api_keys
       WHERE id = $1
         AND is_active = true
@@ -696,6 +700,7 @@ export async function validateOAuthAccessToken(
         k.scopes,
         k.allowed_types,
         k.allowed_visibility,
+        k.allowed_tags,
         t.access_expires_at
       FROM oauth_tokens t
       JOIN oauth_clients c ON c.client_id = t.client_id

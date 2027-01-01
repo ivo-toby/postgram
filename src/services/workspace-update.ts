@@ -7,6 +7,7 @@
 import { ResultAsync } from 'neverthrow';
 import type { Pool } from 'pg';
 
+import { refuseTagRestrictedKey } from '../auth/entity-access.js';
 import { requireScope } from '../auth/key-service.js';
 import type { AuthContext } from '../auth/types.js';
 import type { ServiceResult } from '../types/common.js';
@@ -132,6 +133,7 @@ export function updateWorkspace(
             'unlinking a workspace makes it personal'
           );
         }
+        refuseTagRestrictedKey(auth, 'unlinked workspaces');
         nextFeatureId = null;
       } else if (input.featureId !== undefined) {
         const resolved = await resolveFeatureId(pool, auth, input.featureId);

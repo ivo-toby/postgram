@@ -1,3 +1,17 @@
+## [1.43.0](https://github.com/ivo-toby/postgram/compare/cli-v1.42.0...cli-v1.43.0) (2027-01-01)
+
+### Features
+
+* **ui:** add a 3D knowledge graph mode to the projector ([c1566ac](https://github.com/ivo-toby/postgram/commit/c1566ac7260f05fe02d7b3c542f3c775a56fb72c))
+* **ui:** add graph hub/path and live activity client ([4aacc2e](https://github.com/ivo-toby/postgram/commit/4aacc2e6c9e7a9c0188be1dae7245dbac6f798b4))
+* **ui:** scope admin API keys to tags ([22d5812](https://github.com/ivo-toby/postgram/commit/22d581217c3bef0b1ff37443ef27558fc6ccc617))
+* **ui:** show live activity receipts and pulse touched nodes ([2a37c23](https://github.com/ivo-toby/postgram/commit/2a37c2359569f0b23aefe16bbd60768765695a2c))
+* **ui:** turn the graph view into an interactive HUD ([c26e75d](https://github.com/ivo-toby/postgram/commit/c26e75de5f2d8f05cfa0ad2fc34ced978802aa5b))
+
+### Bug Fixes
+
+* **ui:** keep the live graph correct and tidy up review findings ([c1b5a0d](https://github.com/ivo-toby/postgram/commit/c1b5a0d81e0602c9d87c04a7a1886130bd6916fb))
+
 ## [1.42.0](https://github.com/ivo-toby/postgram/compare/cli-v1.41.2...cli-v1.42.0) (2027-01-01)
 
 ### Features
